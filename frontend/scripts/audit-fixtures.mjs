@@ -14,7 +14,21 @@ const convert = (id, sel, input, out, expect, action) => tool(id, async p => {
   await result(p,out,expect)
 })
 const headline = (path, name) => {scenarios[path] = {run: p => p.locator('main h1').filter({hasText:name}).waitFor({timeout:3000})}}
-headline('/', /Tools/i)
+scenarios['/'] = {run: async p => {
+ const favorite = p.locator('main .fav-btn').first()
+ await favorite.click()
+ await p.getByRole('heading', {name:/Favorites/}).waitFor()
+ const active = p.locator('main .fav-btn[aria-pressed="true"]').first()
+ assert.equal(await active.getAttribute('title'),'Remove from favorites')
+ const contrast = await active.evaluate(button => {
+  const bg = getComputedStyle(button.parentElement.querySelector('.tool-card')).backgroundColor
+  const linear = rgb => rgb.match(/\d+/g).slice(0,3).map(n=>Number(n)/255).reduce((sum,x,i) =>
+   sum+[.2126,.7152,.0722][i]*(x<=.04045? x/12.92 : ((x+.055)/1.055)**2.4),0)
+  const l = [bg,getComputedStyle(button).color].map(linear).sort((a,b)=>a-b)
+  return (l[1]+.05)/(l[0]+.05)
+ })
+ assert(contrast>=3, `Active favorite star contrast: ${contrast.toFixed(2)}:1`)
+}}
 headline('/about', /About/i)
 headline('/support', /Support/i)
 headline('/privacy', /Privacy/i)
