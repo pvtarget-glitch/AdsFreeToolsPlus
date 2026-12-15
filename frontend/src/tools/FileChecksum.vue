@@ -200,6 +200,7 @@ const formatSize = bytes => {
 			color: var(--text-secondary);
 		}
 		.btn-clear {
+			color: var(--text-primary);
 			display: block;
 			margin: 1rem auto 0;
 			padding: 0.5rem 1rem;

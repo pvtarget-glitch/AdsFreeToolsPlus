@@ -411,7 +411,7 @@ async function addFourImagesToPage(pdf, images) {
 .btn-sm {
 	padding: 0.5rem 1rem;
 	font-size: 0.875rem;
-	color: #ffffff;
+	color: var(--text-primary);
 }
 
 .images-grid {

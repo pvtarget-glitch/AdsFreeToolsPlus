@@ -8,7 +8,7 @@
 
 		<div class="tool-content">
 			<div class="playground">
-				<div class="grid-container" :style="gridStyles">
+				<div class="grid-container" tabindex="0" role="region" aria-label="Grid preview" :style="gridStyles">
 					<div v-for="n in count" :key="n" class="grid-item">{{ n }}</div>
 				</div>
 			</div>
@@ -121,6 +121,7 @@ function copy() {
 	min-height: 300px;
 
 	.grid-container {
+		overflow: auto;
 		height: 100%;
 		min-height: 250px;
 
@@ -167,6 +168,9 @@ function copy() {
 }
 
 .code-box {
+	min-width: 0;
+	max-width: 100%;
+	padding-top: 3rem;
 	background: #1e1e1e;
 	color: #fff;
 	padding: 1.5rem;
@@ -174,6 +178,8 @@ function copy() {
 	position: relative;
 
 	pre {
+		white-space: pre-wrap;
+		overflow-wrap: anywhere;
 		margin: 0;
 		font-family: monospace;
 		line-height: 1.5;

@@ -45,7 +45,7 @@
 				</div>
 
 				<div class="preview-panel">
-					<div class="canvas">
+					<div class="canvas" tabindex="0" role="region" aria-label="Triangle preview">
 						<div class="triangle" :style="triangleStyle"></div>
 					</div>
 
@@ -148,11 +148,11 @@ function copy() {
 
 .generator-grid {
 	display: grid;
-	grid-template-columns: 300px 1fr;
+	grid-template-columns: 300px minmax(0, 1fr);
 	gap: 2rem;
 
 	@media (max-width: 768px) {
-		grid-template-columns: 1fr;
+		grid-template-columns: minmax(0, 1fr);
 	}
 }
 
@@ -229,6 +229,8 @@ function copy() {
 }
 
 .canvas {
+	min-width: 0;
+	overflow: auto;
 	flex: 1;
 	min-height: 300px;
 	background-image:
@@ -251,6 +253,9 @@ function copy() {
 }
 
 .code-box {
+	min-width: 0;
+	max-width: 100%;
+	padding-top: 3rem;
 	background: #1e1e1e;
 	color: #fff;
 	padding: 1.5rem;
@@ -264,6 +269,8 @@ function copy() {
 		text-transform: uppercase;
 	}
 	pre {
+		white-space: pre-wrap;
+		overflow-wrap: anywhere;
 		font-family: monospace;
 		line-height: 1.5;
 		color: #a5d6ff;

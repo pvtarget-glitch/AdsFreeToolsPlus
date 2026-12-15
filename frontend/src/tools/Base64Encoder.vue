@@ -79,9 +79,12 @@ function process() {
 
 	try {
 		if (mode.value === 'encode') {
-			output.value = btoa(input.value)
+			const bytes = new TextEncoder().encode(input.value)
+			const binary = Array.from(bytes, byte => String.fromCharCode(byte)).join('')
+			output.value = btoa(binary)
 		} else {
-			output.value = atob(input.value)
+			const bytes = Uint8Array.from(atob(input.value), char => char.charCodeAt(0))
+			output.value = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes)
 		}
 	} catch (e) {
 		hasError.value = true

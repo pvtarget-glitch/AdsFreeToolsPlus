@@ -271,10 +271,10 @@ function clear() {
 		font-weight: 600;
 
 		&.additions {
-			color: #22c55e;
+			color: var(--success);
 		}
 		&.deletions {
-			color: #ef4444;
+			color: var(--error);
 		}
 		&.unchanged {
 			color: var(--text-secondary);

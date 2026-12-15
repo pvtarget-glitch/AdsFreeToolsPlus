@@ -54,6 +54,7 @@
 
 <script setup>
 import DonateButton from '@/components/DonateButton.vue'
+import { graphemes } from '@/utils/unicode.js'
 import { computed, ref } from 'vue'
 
 const text = ref('')
@@ -70,29 +71,32 @@ const tweets = computed(() => {
 
 	const limit = numbering.value ? 270 : 280 // Reserve space for " (1/5)"
 
-	paragraphs.forEach(para => {
-		// If a paragraph is too long, split by words
-		if (para.length > limit) {
-			const words = para.split(' ')
-			words.forEach(word => {
-				if ((currentChunk + ' ' + word).length > limit) {
-					chunks.push(currentChunk.trim())
-					currentChunk = word
-				} else {
-					currentChunk += (currentChunk ? ' ' : '') + word
-				}
-			})
-		} else {
-			if ((currentChunk + '\n\n' + para).length > limit) {
-				chunks.push(currentChunk.trim())
-				currentChunk = para
-			} else {
-				currentChunk += (currentChunk ? '\n\n' : '') + para
-			}
+	const flush = () => {
+		if (currentChunk.trim()) chunks.push(currentChunk.trim())
+		currentChunk = ''
+	}
+	const append = (piece, separator) => {
+		if (!piece) return
+		if (currentChunk.length + separator.length + piece.length > limit) flush()
+		if (piece.length <= limit) {
+			currentChunk += (currentChunk ? separator : '') + piece
+			return
 		}
-	})
+		// Split oversized words only at grapheme boundaries, never mid-emoji.
+		for (const cluster of graphemes(piece)) {
+			if (currentChunk.length + cluster.length > limit) flush()
+			currentChunk += cluster
+		}
+	}
 
-	if (currentChunk) chunks.push(currentChunk.trim())
+	for (const para of paragraphs) {
+		if (para.length <= limit) append(para, '\n\n')
+		else {
+			flush()
+			for (const word of para.split(/\s+/)) append(word, ' ')
+		}
+	}
+	flush()
 
 	return chunks.map((t, i) =>
 		numbering.value ? `${t} (${i + 1}/${chunks.length})` : t,
@@ -179,7 +183,7 @@ function copyAll() {
 }
 
 .tweet-card {
-	background: white;
+	background: var(--bg-secondary);
 	border: 1px solid var(--border);
 	border-radius: 12px;
 	padding: 1rem;
@@ -194,7 +198,7 @@ function copyAll() {
 		.avatar {
 			width: 40px;
 			height: 40px;
-			background: #eee;
+			background: var(--bg-tertiary);
 			border-radius: 50%;
 			display: flex;
 			align-items: center;
@@ -206,18 +210,18 @@ function copyAll() {
 			.name {
 				font-weight: 700;
 				font-size: 0.95rem;
-				color: #000;
+				color: var(--text-primary);
 			}
 			.handle {
 				font-size: 0.9rem;
-				color: #666;
+				color: var(--text-secondary);
 			}
 		}
 		.counter {
 			font-size: 0.8rem;
-			color: #666;
+			color: var(--text-secondary);
 			&.error {
-				color: red;
+				color: var(--error);
 			}
 		}
 	}
@@ -225,7 +229,7 @@ function copyAll() {
 	.tweet-body {
 		font-size: 1.1rem;
 		line-height: 1.4;
-		color: #000;
+		color: var(--text-primary);
 		white-space: pre-wrap;
 		margin-bottom: 1rem;
 		white-space: pre-wrap; /* Сохраняет переносы строк */
@@ -235,7 +239,7 @@ function copyAll() {
 	}
 
 	.tweet-actions {
-		border-top: 1px solid #eee;
+		border-top: 1px solid var(--border);
 		padding-top: 0.75rem;
 		display: flex;
 		justify-content: flex-end;

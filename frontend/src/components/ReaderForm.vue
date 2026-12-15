@@ -18,7 +18,7 @@
     <p v-if="notice" role="status">{{ notice }}</p>
     <details>
       <summary>OpenGraph & SEO metadata ({{ result.metadata.length }})</summary>
-      <pre class="server-result">{{ result.metadata.map(t => t.name + ': ' + t.content).join('\n') }}</pre>
+      <pre class="server-result" tabindex="0">{{ result.metadata.map(t => t.name + ': ' + t.content).join('\n') }}</pre>
     </details>
     <details>
       <summary>Links ({{ result.links.length }})</summary>

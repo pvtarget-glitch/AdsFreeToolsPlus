@@ -171,6 +171,7 @@ function copy() {
 	border-radius: var(--radius-md);
 
 	.checkbox {
+		input[type=checkbox] { width: 18px; height: 18px; flex-shrink: 0; margin: 0; padding: 0; }
 		display: flex;
 		align-items: center;
 		gap: 0.5rem;

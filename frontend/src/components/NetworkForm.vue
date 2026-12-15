@@ -19,11 +19,11 @@
       <details v-for="hop in entry.chain || []" :key="hop.url">
         <summary>{{ hop.status }} · {{ hop.elapsed_ms }} ms · {{ hop.url }}</summary>
         <p v-if="hop.tls">TLS valid · expires {{ hop.tls.expires }} ({{ hop.tls.days_remaining }} days) · {{ hop.tls.issuer }}</p>
-        <pre class="server-result">{{ printHeaders(hop.headers) }}</pre>
+        <pre class="server-result" tabindex="0">{{ printHeaders(hop.headers) }}</pre>
       </details>
     </template>
     <h3>DNS</h3>
-    <pre class="server-result">{{ printHeaders(result.dns) || 'No DNS records for a literal IP.' }}</pre>
+    <pre class="server-result" tabindex="0">{{ printHeaders(result.dns) || 'No DNS records for a literal IP.' }}</pre>
     <template v-if="result.tcp.length"><h3>Approved TCP checks</h3>
       <ul class="server-list"><li v-for="p in result.tcp" :key="p.port">{{ p.port }} · {{ p.status }} · {{ p.elapsed_ms }} ms</li></ul>
     </template>

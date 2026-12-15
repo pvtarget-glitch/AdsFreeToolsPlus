@@ -134,6 +134,7 @@ function copy() {
 	}
 
 	.checkbox-group {
+		input[type=checkbox] { width: 18px; height: 18px; flex-shrink: 0; margin: 0; padding: 0; }
 		display: flex;
 		flex-direction: column;
 		gap: 0.5rem;

@@ -172,6 +172,9 @@ async function downloadAll() {
 	}
 
 	.preview-item {
+		max-width: 100%;
+		min-width: 0;
+		img { max-width: 100%; height: auto; }
 		text-align: center;
 		.img-wrapper {
 			background: var(--bg-secondary);

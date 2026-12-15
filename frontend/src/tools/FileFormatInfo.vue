@@ -85,7 +85,7 @@
 						</div>
 					</div>
 
-					<div class="info-card" v-if="fileInfo.isImage">
+					<div class="info-card" v-if="fileInfo.isImage && imageInfo">
 						<h4>🖼️ Image Details</h4>
 						<div class="info-item">
 							<span>Dimensions:</span>
@@ -104,7 +104,7 @@
 						</div>
 					</div>
 
-					<div class="info-card" v-if="fileInfo.isText">
+					<div class="info-card" v-if="fileInfo.isText && textInfo">
 						<h4>📝 Text File Details</h4>
 						<div class="info-item">
 							<span>Lines:</span>

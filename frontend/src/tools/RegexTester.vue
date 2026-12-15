@@ -452,8 +452,8 @@ function escapeHtml(text) {
 	overflow-y: auto;
 
 	:deep(.highlight) {
-		background: rgba(59, 130, 246, 0.3);
-		color: var(--accent);
+		background: var(--accent-light);
+		color: var(--accent-hover);
 		padding: 0.125rem 0.25rem;
 		border-radius: 2px;
 	}
