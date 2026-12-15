@@ -20,7 +20,7 @@ Set `APP_PASSWORD` in a local `.env` before storing private cookies or accepting
 
 - **Universal Media Downloader** (`/#/media-downloader`): fetch metadata and supported formats, request an optional thumbnail, download MP4 or MP3/FLAC/M4A, or choose a source format. WebSocket progress, HTTP fallback, history, file download and deletion. Playlists are capped at 20 entries. Use this only for media you are allowed to download. DRM, some provider-specific formats, some live streams, browser impersonation, and provider-specific WebSocket extractors are not supported. Provider access can change independently of this app.
 - **Native FFmpeg Converter** (`/#/server-media-converter`): upload a local media file and choose MP4, WebM, MKV, MP3, WAV, or OGG, plus quality, audio-only, or up to 1080p / 720p / 480p. Shows progress and before/after sizes.
-- **Network, DNS & TLS Inspector** (`/#/network-inspector`): examine one public host or HTTP(S) URL. Shows redirect hops, HTTP headers and timings, certificate issuer and expiration for trusted TLS, and common DNS records. TCP checks are off by default. Configure exact authorized hosts and manually select at most four ports. Invalid certificates are reported without disabling TLS verification.
+- **Network, DNS & TLS Inspector** (`/#/network-inspector`): examine one public host or HTTP(S) URL. Shows redirect hops, HTTP headers and timings, certificate issuer and expiration for trusted TLS, and common DNS records. TCP checks are off by default. Manually select up to four ports for a single authorized public host. Ports 80 and 443 need no configuration; any other port requires an exact match in `TCP_PROBE_HOSTS`. Invalid certificates are reported without disabling TLS verification.
 - **Web Page to Markdown** (`/#/web-reader`): fetch a public HTML page and extract readable Markdown, plain text, links, canonical URL and OpenGraph/SEO metadata. It does not execute scripts, load subresources or render returned HTML. JavaScript-only pages and non-HTML responses are not supported.
 
 ## Private cookies, proxy and engine updates
@@ -46,7 +46,7 @@ docker compose up -d
 | `MAX_UPLOAD_MIB` | `250` | Maximum conversion input size. |
 | `MAX_OUTPUT_MIB` | `768` | Output and transfer budget; each worker is additionally capped per file. |
 | `MEDIA_SLOTS` | `2` | Concurrent media jobs. Requests can be retried if slots are occupied. |
-| `TCP_PROBE_HOSTS` | empty | Exact host allowlist for manually requested TCP checks. Only targets you administer or are explicitly authorized to test. |
+| `TCP_PROBE_HOSTS` | empty | Exact host allowlist for TCP checks outside 80/443. Private addresses remain blocked. Only targets you administer or are explicitly authorized to test. |
 | `MEDIA_ALLOWED_PROXIES` | empty | Approved `http://` and `socks5://` routes for the media worker. |
 | `APP_HOSTS` | `localhost,127.0.0.1,[::1]` | Allowed Host names, without ports. Add the externally visible host when proxying. |
 | `APP_ORIGINS` | empty | Extra exact browser origins for a trusted HTTPS reverse proxy, such as `https://tools.example.org`. |

@@ -6,7 +6,7 @@
     <button class="btn" :disabled="busy">{{ busy ? 'Extracting…' : 'Extract page' }}</button>
     <p v-if="error" class="server-error" role="alert">{{ error }}</p>
   </form>
-  <section v-if="result" class="server-panel">
+  <section v-if="result" class="server-panel reader-output">
     <h2>{{ result.title || 'Extracted page' }}</h2>
     <p class="server-muted">{{ result.canonical || result.url }}</p>
     <div class="server-actions">
@@ -41,3 +41,20 @@ async function copy() {
   catch { notice.value = 'Clipboard unavailable. Select the text and copy it manually.' }
 }
 </script>
+
+<style scoped>
+.reader-output {
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+.reader-output :is(details, ul, li, a, pre, code, textarea) {
+  max-width: 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+.reader-output :is(pre, code, textarea) {
+  white-space: pre-wrap;
+}
+</style>

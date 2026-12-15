@@ -210,7 +210,30 @@ def test_network_one_target_opt_in(tmp_path, monkeypatch):
         assert r.status_code == 200, r.text
         assert [x['port'] for x in r.json()['tcp']] == [443,80]
         assert r.json()['http'][0]['chain'][0]['status'] == 200
-        assert request(client, '/api/network/inspect', {'target':'another.example.org','ports':[443]}).status_code == 400
+        assert request(client, '/api/network/inspect', {'target':'example.org','ports':[8080]}).status_code == 200
+        assert request(client, '/api/network/inspect', {'target':'another.example.org','ports':[443, 8080]}).status_code == 400
+
+
+@pytest.mark.parametrize('host', ['example.org', '8.8.8.8', '2606:4700:4700::1111'])
+def test_public_web_ports_only_on_request(tmp_path, monkeypatch, host):
+    ip = ip_address('8.8.8.8' if host == 'example.org' else host)
+    calls = []
+
+    def fixture_dial(address, port, timeout):
+        calls.append((address, port, timeout))
+        return io.BytesIO()
+
+    monkeypatch.setattr(inspector, 'resolve_public', lambda _: (ip,))
+    monkeypatch.setattr(inspector, '_fetch_chain', lambda *a, **kw: ([], None))
+    monkeypatch.setattr(inspector, 'lookup_dns', lambda *a: {})
+    monkeypatch.setattr(inspector, 'dial', fixture_dial)
+    with TestClient(create_app(settings(tmp_path)), base_url=HOST) as client:
+        url = '/api/network/inspect'
+        assert request(client, url, {'target': host}).json()['tcp'] == []
+        assert request(client, url, {'target': host, 'ports': [80, 8080]}).status_code == 400
+        assert calls == []
+        assert request(client, url, {'target': host, 'ports': [80, 443]}).status_code == 200
+        assert calls == [(ip, 80, 1.5), (ip, 443, 1.5)]
 
 
 @pytest.mark.skipif(not shutil.which('ffmpeg'), reason='FFmpeg executable required')

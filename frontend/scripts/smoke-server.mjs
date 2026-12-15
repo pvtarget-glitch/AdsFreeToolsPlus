@@ -102,16 +102,28 @@ try {
   await page.getByText(/200 · 23 ms/).waitFor()
 
   await route('web-reader', 'Web Page to Markdown')
+  await page.setViewportSize({width: 360, height: 800})
+  const longUrl = 'https://example.org/' + 'a'.repeat(1200)
+  async function checkWrap() {
+    const overflow = await page.locator('.reader-output, .reader-output textarea, .reader-output pre, .reader-output a')
+      .evaluateAll(nodes => nodes.filter(n => n.scrollWidth > n.clientWidth + 1).map(n => n.tagName))
+    assert.deepEqual(overflow, [])
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+  }
   await page.route('**/api/reader', r => r.fulfill({json:{
-    title:'Reader fixture',url:'https://example.org/',markdown:'# Reader fixture',text:'Reader fixture',
-    metadata:[{name:'og:title',content:'Reader fixture'}],links:[],
+    title:'Reader fixture',url:longUrl,markdown:'# ' + longUrl,text:longUrl,
+    metadata:[{name:'og:url',content:longUrl}],links:[{url:longUrl,text:longUrl}],
   }}))
   await page.getByLabel('Public web page URL').fill('https://example.org/article')
   await page.getByRole('button',{name:'Extract page'}).click()
   await page.getByRole('heading',{name:'Reader fixture'}).waitFor()
-  assert.equal(await page.getByLabel('Markdown output').inputValue(), '# Reader fixture')
+  assert.equal(await page.getByLabel('Markdown output').inputValue(), '# ' + longUrl)
+  await page.locator('.reader-output summary').first().click()
+  await page.locator('.reader-output summary').last().click()
+  await checkWrap()
   await page.getByRole('button',{name:'Plain text'}).click()
-  assert.equal(await page.getByLabel('Plain text output').inputValue(), 'Reader fixture')
+  assert.equal(await page.getByLabel('Plain text output').inputValue(), longUrl)
+  await checkWrap()
   assert.deepEqual(errors, [])
   console.log('Media metadata, network display and reader UI exercised with deterministic upstream fixtures')
 } finally {
