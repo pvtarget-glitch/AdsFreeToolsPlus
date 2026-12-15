@@ -40,10 +40,10 @@ jobs:
           npm run build
           npx --no-install playwright install --with-deps chromium
       - name: Build and start the unified image
-        run: docker compose up -d --build
+        run: docker compose up -d --build --wait --wait-timeout 75
       - name: Verify the served application
         run: |
-          curl -fsS --retry 8 --retry-connrefused --retry-delay 2 -D headers -o index http://127.0.0.1:8080/
+          curl -fsS --retry 8 --retry-connrefused --retry-all-errors --retry-delay 2 -D headers -o index http://127.0.0.1:8080/
           grep -qi '^Cross-Origin-Embedder-Policy: require-corp' headers
           grep -qi '^Cross-Origin-Opener-Policy: same-origin' headers
           curl -fsS http://127.0.0.1:8080/api/health

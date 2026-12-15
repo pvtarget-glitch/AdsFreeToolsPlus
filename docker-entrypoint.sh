@@ -5,7 +5,7 @@ DATA_DIR="${DATA_DIR:-/app/data}"
 export DATA_DIR
 if [ "$(id -u)" -eq 0 ]; then
   test ! -L "$DATA_DIR"
-  for path in "$DATA_DIR/downloads" "$DATA_DIR/config" "$DATA_DIR/downloads/.work"; do
+  for path in "$DATA_DIR/downloads" "$DATA_DIR/config"; do
     if [ -L "$path" ]; then
       echo "Refusing symbolic data directory" >&2
       exit 1
