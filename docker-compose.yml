@@ -1,0 +1,35 @@
+services:
+  adsfreetoolsplus:
+    build: .
+    ports:
+      - "127.0.0.1:${PORT:-8080}:8080"
+    environment:
+      PORT: "8080"
+      DATA_DIR: /app/data
+      APP_PASSWORD: "${APP_PASSWORD:-}"
+      APP_HOSTS: "${APP_HOSTS:-localhost,127.0.0.1,[::1]}"
+      APP_ORIGINS: "${APP_ORIGINS:-}"
+      SECURE_COOKIES: "${SECURE_COOKIES:-0}"
+      MEDIA_ALLOWED_PROXIES: "${MEDIA_ALLOWED_PROXIES:-}"
+      TCP_PROBE_HOSTS: "${TCP_PROBE_HOSTS:-}"
+      CLEANUP_HOURS: "${CLEANUP_HOURS:-24}"
+      MAX_UPLOAD_MIB: "${MAX_UPLOAD_MIB:-250}"
+      MAX_OUTPUT_MIB: "${MAX_OUTPUT_MIB:-768}"
+      MEDIA_SLOTS: "${MEDIA_SLOTS:-2}"
+    volumes:
+      - ./data/downloads:/app/data/downloads
+      - ./data/config:/app/data/config
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=64m
+    cap_drop: [ALL]
+    cap_add: [CHOWN, SETUID, SETGID, FOWNER]
+    security_opt: [no-new-privileges:true]
+    init: true
+    pids_limit: 256
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-H", "Host: localhost", "http://127.0.0.1:8080/api/health"]
+      interval: 25s
+      timeout: 4s
+      retries: 3

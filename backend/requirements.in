@@ -1,0 +1,8 @@
+fastapi==0.168.1
+uvicorn==0.57.0
+websockets==17.4
+dnspython==2.9.2
+readability-lxml==0.9
+markdownify==1.2.4
+beautifulsoup4==4.15.0
+yt-dlp[default]==2026.12.12

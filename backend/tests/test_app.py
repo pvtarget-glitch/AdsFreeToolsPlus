@@ -1,0 +1,304 @@
+import io
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import time
+import wave
+from ipaddress import ip_address
+
+import pytest
+from fastapi.testclient import TestClient
+from starlette.websockets import WebSocketDisconnect
+
+from backend.app import broker, inspector, transport
+from backend.app.config import Settings
+from backend.app.jobs import data_path
+from backend.app.main import create_app
+
+HOST = 'http://localhost:8080'
+MEDIA = 'https://media.example.org/test.wav'
+
+
+def settings(tmp_path, password='', tcp_hosts=frozenset()):
+    return Settings(data=tmp_path / 'data', frontend=tmp_path / 'web', password=password,
+                    hosts=('localhost', '127.0.0.1'), allowed_origins=frozenset(),
+                    tcp_hosts=tcp_hosts, proxies={}, cleanup_hours=24,
+                    max_file=1024**2, max_output=8*1024**2, slots=2)
+
+
+def request(client, path, body=None, method='POST', **kw):
+    return client.request(method, path, json=body or {}, **kw)
+
+
+def wav():
+    buf = io.BytesIO()
+    with wave.open(buf, 'wb') as fp:
+        fp.setnchannels(1)
+        fp.setsampwidth(2)
+        fp.setframerate(8000)
+        fp.writeframes(b'\x00\x00' * 4000)
+    return buf.getvalue()
+
+
+def await_job(client, job, seconds=25):
+    until = time.monotonic() + seconds
+    while time.monotonic() < until:
+        result = client.get('/api/jobs/' + job['id']).json()
+        if result['status'] in ('complete', 'failed'):
+            assert result['status'] == 'complete', result
+            return result
+        time.sleep(.10)
+    pytest.fail('Media job did not finish')
+
+
+@pytest.mark.parametrize('address', ['127.0.0.1', '::1', '192.168.10.8', '10.10.0.1',
+                                      '169.254.0.1', '100.64.1.1', '::ffff:8.8.8.8',
+                                      '64:ff9b::0808:0808', '0.0.0.0', '239.0.0.1'])
+def test_non_public_validation(address):
+    with pytest.raises(transport.NetworkPolicyError):
+        transport.ensure_public(address)
+
+
+@pytest.mark.parametrize('url', ['file:///tmp/file.txt', 'http://user:pass@example.org/',
+                                 'http://example.org:8080/', 'https://bad.example.org\\foo',
+                                 'http://localhost/', 'https://example.org/\r\n'])
+def test_disallowed_url(url):
+    with pytest.raises(transport.NetworkPolicyError):
+        transport.parse_target(url)
+
+
+def test_pinned_connection_and_tls_name(monkeypatch):
+    class S:
+        timeout = None
+        def settimeout(self, n):
+            self.timeout = n
+        def close(self):
+            pass
+        def getpeercert(self):
+            return {'notAfter': 'Jan  1 01:00:00 2099 GMT'}
+    sock = S()
+    calls = []
+    def dial(ip, port):
+        calls.append((str(ip), port))
+        return sock
+    def wrap(s, server_hostname):
+        assert s is sock
+        calls.append(server_hostname)
+        return s
+    def request_(self, method, path, body, headers):
+        assert self.sock is sock and path == '/path' and headers['Host'] == 'example.org'
+    monkeypatch.setattr(transport, 'resolve_public', lambda host: (ip_address('8.8.8.8'),))
+    monkeypatch.setattr(transport, 'dial', dial)
+    monkeypatch.setattr(transport.TLS, 'wrap_socket', wrap)
+    monkeypatch.setattr(transport.http.client.HTTPConnection, 'request', request_)
+    monkeypatch.setattr(transport.http.client.HTTPConnection, 'getresponse', lambda self: io.BytesIO())
+    with transport.open_url('https://example.org/path'):
+        pass
+    assert calls == [('8.8.8.8', 443), 'example.org']
+
+
+def test_dns_mixed_answers_fail_closed(monkeypatch):
+    class Resolver:
+        def resolve(self, host, typ, **options):
+            return ['8.8.8.8'] if typ == 'A' else ['fd00::1']
+    monkeypatch.setattr(transport.dns.resolver, 'Resolver', Resolver)
+    with pytest.raises(transport.NetworkPolicyError):
+        transport.resolve_public('example.org')
+
+
+def test_worker_inet_creation_denied():
+    command = """from backend.app.sandbox import restrict_worker
+import socket, subprocess, sys
+try:
+ socket.socket(socket.AF_UNIX).close()
+ unix_allowed = True
+except PermissionError:
+ unix_allowed = False
+restrict_worker()
+try:
+ socket.socket(socket.AF_INET)
+except PermissionError: pass
+else: raise RuntimeError('IP sockets were not blocked')
+x, y = socket.socketpair()
+x.close(); y.close()
+p = subprocess.run([sys.executable,'-c','import socket; socket.socket(socket.AF_INET)'],capture_output=True)
+assert p.returncode and b'PermissionError' in p.stderr
+"""
+    subprocess.run([sys.executable, '-c', command], check=True, timeout=15)
+
+
+def test_auth_origin_and_admin_files(tmp_path):
+    cfg = settings(tmp_path, password='synthetic-integration-password')
+    with TestClient(create_app(cfg), base_url=HOST) as client:
+        assert client.get('/api/health').status_code == 200
+        assert client.get('/api/media/history').status_code == 401
+        assert client.get('/api/health', headers={'Host':'unapproved.example.org'}).status_code == 400
+        assert request(client, '/api/auth/login', {'password': cfg.password},
+                       headers={'Origin':'https://unapproved.example.org'}).status_code == 403
+        assert request(client, '/api/auth/login', {'password': 'wrong'}).status_code == 401
+        result = request(client, '/api/auth/login', {'password': cfg.password}, headers={'Origin':HOST})
+        assert result.status_code == 200 and 'HttpOnly' in result.headers['set-cookie']
+        assert client.get('/api/media/history').json() == []
+        with client.websocket_connect('ws://localhost:8080/ws/downloads', headers={'Origin':HOST}) as ws:
+            assert ws.receive_json() == {'jobs': []}
+        with pytest.raises(WebSocketDisconnect):
+            with client.websocket_connect('ws://localhost:8080/ws/downloads', headers={'Origin':'https://unapproved.example.org'}):
+                pass
+        content = b'# Netscape HTTP Cookie File\nexample.org\tFALSE\t/\tTRUE\t2000000000\tfixture\tvalue\n'
+        r = client.post('/api/media/cookies', content=content,
+                        headers={'Content-Type':'application/octet-stream','Origin':HOST})
+        assert r.status_code == 200, r.text
+        stored = cfg.data / 'config' / 'cookies.txt'
+        assert stored.read_bytes() == content and (stored.stat().st_mode & 0o777) == 0o600
+        assert request(client, '/api/media/cookies', method='DELETE').json() == {'configured': False}
+        assert not stored.exists()
+        assert request(client, '/api/media/download', {'url':MEDIA, 'proxy':'http://127.0.0.1:8080'}).status_code == 403
+        assert request(client, '/api/media/update-engine').json()['updated'] is False
+        assert request(client, '/api/auth/logout').json() == {'authenticated': False}
+        assert client.get('/api/media/settings').status_code == 401
+
+
+class FakeHttp(io.BytesIO):
+    def __init__(self, data, status=200, typ='text/html', headers=()):
+        super().__init__(data)
+        self.status = status
+        self.headers = {'Content-Type': typ, 'Content-Length': str(len(data)), **dict(headers)}
+    def getheader(self, k, default=None):
+        return next((v for header,v in self.headers.items() if header.lower() == k.lower()), default)
+    def getheaders(self):
+        return list(self.headers.items())
+
+
+def fake_response(url, data, status=200, typ='text/html', headers=()):
+    class C:
+        target = transport.parse_target(url)
+        elapsed_ms = 9
+        tls = None
+        response = FakeHttp(data, status, typ, headers)
+        def __enter__(self):
+            return self
+        def __exit__(self, *exc):
+            self.response.close()
+    return C()
+
+
+def test_reader_and_redirect_policy(tmp_path, monkeypatch):
+    html = b'<html><head><title>Fixture article</title><meta property="og:title" content="Example"></head><body><main><h1>Useful article</h1><p>A long readable paragraph. ' + b'Example text. ' * 35 + b'</p><a href="/reference">Reference</a><script>window.fakeCall()</script></main></body></html>'
+    def fetch(url, **opts):
+        if url.endswith('/redirect'):
+            return fake_response(url, b'', 302, headers=[('Location', 'file:///local')])
+        return fake_response(url, html)
+    monkeypatch.setattr(inspector, 'open_url', fetch)
+    with TestClient(create_app(settings(tmp_path)), base_url=HOST) as client:
+        r = request(client, '/api/reader', {'url':'https://example.org/post'})
+        assert r.status_code == 200, r.text
+        assert 'Example text' in r.json()['markdown'] and 'fakeCall' not in r.json()['markdown']
+        assert {'name':'og:title','content':'Example'} in r.json()['metadata']
+        assert {'text':'Reference','url':'https://example.org/reference'} in r.json()['links']
+        assert request(client, '/api/reader', {'url':'https://example.org/redirect'}).status_code == 400
+
+
+def test_network_one_target_opt_in(tmp_path, monkeypatch):
+    monkeypatch.setattr(inspector, 'resolve_public', lambda _: (ip_address('8.8.8.8'),))
+    monkeypatch.setattr(inspector, 'open_url', lambda url, **kw: fake_response(url, b''))
+    monkeypatch.setattr(inspector, 'lookup_dns', lambda host, ips: {'A':['8.8.8.8']})
+    monkeypatch.setattr(inspector, 'dial', lambda ip, port, timeout=0: io.BytesIO())
+    with TestClient(create_app(settings(tmp_path, tcp_hosts=frozenset({'example.org'}))), base_url=HOST) as client:
+        r = request(client, '/api/network/inspect', {'target':'example.org','ports':[443, 443, 80]})
+        assert r.status_code == 200, r.text
+        assert [x['port'] for x in r.json()['tcp']] == [443,80]
+        assert r.json()['http'][0]['chain'][0]['status'] == 200
+        assert request(client, '/api/network/inspect', {'target':'another.example.org','ports':[443]}).status_code == 400
+
+
+@pytest.mark.skipif(not shutil.which('ffmpeg'), reason='FFmpeg executable required')
+def test_real_conversion_ws_download_and_delete(tmp_path):
+    with TestClient(create_app(settings(tmp_path)), base_url=HOST) as client:
+        with client.websocket_connect('ws://localhost:8080/ws/downloads', headers={'Origin':HOST}) as ws:
+            ws.receive_json()
+            r = client.post('/api/convert?format=mp3&quality=medium', content=wav(),
+                            headers={'Content-Type':'application/octet-stream','Origin':HOST})
+            assert r.status_code == 202, r.text
+            result = await_job(client, r.json())
+            items = ws.receive_json()['jobs']
+            assert items[0]['id'] == result['id']
+        file = result['files'][0]
+        assert file['before_bytes'] == len(wav())
+        assert file['filename'].endswith('.mp3')
+        got = client.get('/api/media/file/' + file['filename'])
+        assert got.status_code == 200 and got.content
+        assert got.headers['content-disposition'].startswith('attachment;')
+        assert len(client.get('/api/media/history').json()) == 1
+        assert request(client, '/api/media/file/' + file['filename'], method='DELETE').status_code == 200
+        assert client.get('/api/media/history').json() == []
+
+
+@pytest.mark.skipif(not shutil.which('ffmpeg'), reason='FFmpeg executable required')
+def test_actual_ytdlp_over_mocked_egress(tmp_path, monkeypatch):
+    calls = []
+    def staged_http(url, *, method, headers, **options):
+        calls.append((url, method))
+        return fake_response(url, wav(), typ='audio/wav')
+    monkeypatch.setattr(broker, 'open_url', staged_http)
+    with TestClient(create_app(settings(tmp_path)), base_url=HOST) as client:
+        metar = request(client, '/api/media/info', {'url':MEDIA})
+        assert metar.status_code == 202
+        result = await_job(client, metar.json())
+        assert not result['info']['playlist']
+        r = request(client, '/api/media/download', {'url':MEDIA,'preset':'mp3'})
+        assert r.status_code == 202
+        result = await_job(client, r.json())
+        assert result['files'][0]['filename'].endswith('.mp3')
+        assert calls and all(u == MEDIA for u,_ in calls)
+
+
+def test_file_policy_and_cleanup(tmp_path):
+    cfg = settings(tmp_path)
+    app = create_app(cfg)
+    with TestClient(app, base_url=HOST) as client:
+        root = cfg.data / 'downloads'
+        fake = root / ('d'*32 + '.mp3')
+        outside = tmp_path / 'outside'
+        outside.write_text('fixture')
+        fake.symlink_to(outside)
+        assert client.get('/api/media/file/' + fake.name).status_code == 404
+        with pytest.raises(FileNotFoundError):
+            data_path(root, '../outside')
+        assert client.post('/api/media/cookies', content=b'abc',
+                           headers={'Content-Type':'application/octet-stream'}).status_code == 403
+        expired = root / ('a'*32 + '.mp3')
+        expired.write_text('old')
+        old = time.time() - 25*3600
+        os.utime(expired, (old, old))
+        app.state.jobs.purge()
+        assert not expired.exists() and outside.read_text() == 'fixture'
+
+
+def test_http_proxy_gets_numeric_connect_authority(monkeypatch):
+    class Tunnel(io.BytesIO):
+        written = b''
+        def recv(self, n):
+            return self.read(n)
+        def sendall(self, value):
+            self.written += value
+    sock = Tunnel(b'HTTP/1.1 200 Connection established\r\n\r\n')
+    monkeypatch.setattr(transport, 'dial', lambda ip, port: sock)
+    proxy = transport.Proxy.parse('http://127.0.0.1:3128')
+    with transport.open_tunnel(proxy, ip_address('8.8.8.8'), 443):
+        assert sock.written == b'CONNECT 8.8.8.8:443 HTTP/1.1\r\nHost: 8.8.8.8:443\r\n\r\n'
+
+
+def test_socks_proxy_gets_pinned_ipv4_no_domain(monkeypatch):
+    class Tunnel(io.BytesIO):
+        written = b''
+        def recv(self, n):
+            return self.read(n)
+        def sendall(self, value):
+            self.written += value
+    sock = Tunnel(b'\x05\x00\x05\x00\x00\x01\x00\x00\x00\x00\x00\x00')
+    monkeypatch.setattr(transport, 'dial', lambda ip, port: sock)
+    proxy = transport.Proxy.parse('socks5://127.0.0.1:1080')
+    with transport.open_tunnel(proxy, ip_address('8.8.8.8'), 443):
+        assert sock.written == b'\x05\x01\x00\x05\x01\x00\x01\x08\x08\x08\x08\x01\xbb'
