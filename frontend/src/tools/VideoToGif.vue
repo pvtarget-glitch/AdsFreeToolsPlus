@@ -22,7 +22,7 @@
 				</label>
 
 				<div v-else class="video-preview">
-					<video ref="videoRef" :src="videoUrl" controls></video>
+					<video ref="videoRef" :src="videoUrl" controls preload="metadata" @loadedmetadata="onMetadata" @error="onVideoError"></video>
 					<div class="video-actions">
 						<span class="file-name">{{ fileName }}</span>
 						<button @click="clear" class="btn-clear">Change Video</button>
@@ -74,10 +74,11 @@
 					</div>
 				</div>
 
-				<button @click="convert" class="btn btn-lg" :disabled="isConverting">
+				<button @click="convert" class="btn btn-lg" :disabled="isConverting || !videoDuration">
 					{{ isConverting ? 'Processing...' : '✨ Create GIF' }}
 				</button>
 
+				<p v-if="failure" class="status-text" role="alert">{{ failure }}</p>
 				<p v-if="isConverting" class="status-text">
 					Creating frames... Please wait.
 				</p>
@@ -110,6 +111,18 @@ import gifshot from 'gifshot'
 import { ref } from 'vue'
 
 const videoUrl = ref(null)
+const videoRef = ref(null)
+const videoDuration = ref(0)
+const failure = ref('')
+function onMetadata() {
+	const seconds = videoRef.value?.duration
+	videoDuration.value = Number.isFinite(seconds) && seconds > 0 ? seconds : 0
+	if (!videoDuration.value) failure.value = 'The video duration could not be determined.'
+}
+function onVideoError() {
+	videoDuration.value = 0
+	failure.value = 'This video could not be decoded by the browser.'
+}
 const videoFile = ref(null)
 const fileName = ref('')
 const gifUrl = ref(null)
@@ -128,6 +141,8 @@ function handleFile(e) {
 	// Clean up old URL
 	if (videoUrl.value) URL.revokeObjectURL(videoUrl.value)
 
+	videoDuration.value = 0
+	failure.value = ''
 	videoFile.value = file
 	fileName.value = file.name
 	videoUrl.value = URL.createObjectURL(file)
@@ -135,12 +150,18 @@ function handleFile(e) {
 }
 
 function convert() {
-	if (!videoFile.value) return
+	if (!videoFile.value || !videoDuration.value) return
+	failure.value = ''
+	if (!(startTime.value >= 0 && startTime.value < videoDuration.value && duration.value > 0 && interval.value > 0)) {
+		failure.value = 'Choose a start time within the video and a positive duration and frame interval.'
+		return
+	}
 	isConverting.value = true
 	gifUrl.value = null
 
 	// Calculate approximate number of frames
-	const numFrames = Math.floor(duration.value / interval.value)
+	const remaining = videoDuration.value - startTime.value
+	const numFrames = Math.max(1, Math.floor(Math.min(remaining, duration.value) / interval.value))
 
 	gifshot.createGIF(
 		{
@@ -164,7 +185,7 @@ function convert() {
 			if (!obj.error) {
 				gifUrl.value = obj.image
 			} else {
-				alert('Error creating GIF: ' + obj.errorMsg)
+				failure.value = 'Error creating GIF: ' + obj.errorMsg
 			}
 			isConverting.value = false
 		},

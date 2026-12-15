@@ -89,7 +89,7 @@ async function run([key, path]) {
     return route.abort()
   })
   try {
-    await page.goto(site + '#' + path, { waitUntil: 'domcontentloaded' })
+    await page.goto(site + '#' + path, { waitUntil: 'domcontentloaded', timeout: 20000 })
     await page.waitForFunction(path => document.querySelector('#app')?.__vue_app__?.config.globalProperties.$route?.path === path && document.querySelector('main h1'), path, {timeout: 8000})
     await page.waitForFunction(
       theme => document.querySelector('.app-shell')?.classList.contains('dark-mode') === (theme === 'dark'),
@@ -107,6 +107,10 @@ async function run([key, path]) {
       entry.reason = exclusions[path]
     }
     if (!process.env.AUDIT_GEOMETRY_ONLY) {
+      await page.evaluate(async () => {
+        await new Promise(resolve => requestAnimationFrame(resolve))
+        await Promise.allSettled(document.getAnimations().filter(a => a instanceof CSSTransition).map(a => a.finished))
+      })
       const result = await new AxeBuilder({page}).withRules(['color-contrast']).analyze()
       for (const rule of result.violations)
         for (const node of rule.nodes) errors.push('contrast: ' + node.target.join(' ') + ' ' + node.failureSummary)
@@ -119,6 +123,7 @@ async function run([key, path]) {
   } finally { await context.close() }
   entry.errors = [...new Set(errors)]
   results.push(entry)
+  if (results.length % 50 === 0) console.log('Audited ' + results.length + ' / ' + (paths.length * matrix.length) + ' configurations')
   if (entry.errors.length) console.error(key, path, entry.errors.join('; '))
 }
 

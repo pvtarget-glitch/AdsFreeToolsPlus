@@ -17,6 +17,7 @@ The server audit repeats all four server tools at each viewport/theme. The FFmpe
 
 ## Defects corrected
 
+- The Reader keeps foreground/background colors paired when switching tabs, and Video to GIF bounds clip sampling to the decoded video duration and shows errors in the page.
 - The thread splitter now breaks oversized tokens on grapheme boundaries, without emitting empty posts or splitting emoji. Its preview follows the current theme.
 - Base64 encoding rejected non-Latin text and emoji; encode/decode now operates on UTF-8 bytes.
 - File Format Info accessed async metadata before it existed and compared spaced hex to compact signatures. Image and text preview sections now wait for their own results; PNG detection and dimensions are asserted separately from the reported MIME type.

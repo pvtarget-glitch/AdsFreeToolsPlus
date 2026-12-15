@@ -9,7 +9,7 @@
   <section v-if="result" class="server-panel reader-output">
     <h2>{{ result.title || 'Extracted page' }}</h2>
     <p class="server-muted">{{ result.canonical || result.url }}</p>
-    <div class="server-actions">
+    <div class="server-actions reader-tabs">
       <button type="button" :class="['btn', tab === 'markdown' ? '' : 'btn-outline']" @click="tab = 'markdown'">Markdown</button>
       <button type="button" :class="['btn', tab === 'text' ? '' : 'btn-outline']" @click="tab = 'text'">Plain text</button>
       <button type="button" class="btn btn-outline" @click="copy">Copy output</button>
@@ -47,6 +47,10 @@ async function copy() {
   grid-template-columns: minmax(0, 1fr);
   overflow-wrap: anywhere;
   word-break: break-word;
+}
+/* Keep text and background colors paired when changing tabs. */
+.reader-tabs .btn {
+  transition-property: transform, box-shadow;
 }
 .reader-output :is(details, ul, li, a, pre, code, textarea) {
   max-width: 100%;

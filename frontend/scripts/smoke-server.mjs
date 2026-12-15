@@ -26,7 +26,11 @@ async function audit(viewport, theme) {
       return r.abort()
     })
     async function checkLayout() {
-      await page.evaluate(() => document.fonts.ready)
+      await page.evaluate(async () => {
+        await document.fonts.ready
+        await new Promise(resolve => requestAnimationFrame(resolve))
+        await Promise.allSettled(document.getAnimations().filter(a => a instanceof CSSTransition).map(a => a.finished))
+      })
       const problems = await page.locator('.server-page').evaluate(root => {
         const bad = []
         const edge = document.documentElement.clientWidth
@@ -43,7 +47,7 @@ async function audit(viewport, theme) {
       })
       assert.deepEqual(problems, [])
       const report = await new AxeBuilder({page}).include('.server-page').withTags(['wcag2a','wcag2aa','wcag21aa']).analyze()
-      assert.deepEqual(report.violations.map(v => [v.id,v.nodes.map(n => n.target)]), [])
+      assert.deepEqual(report.violations.map(v => [v.id,v.nodes.map(n => [n.target, n.failureSummary])]), [])
     }
     function audioFixture() {
       const samples = 4000, data = Buffer.alloc(44 + samples * 2)
