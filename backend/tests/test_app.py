@@ -210,7 +210,30 @@ def test_network_one_target_opt_in(tmp_path, monkeypatch):
         assert r.status_code == 200, r.text
         assert [x['port'] for x in r.json()['tcp']] == [443,80]
         assert r.json()['http'][0]['chain'][0]['status'] == 200
-        assert request(client, '/api/network/inspect', {'target':'another.example.org','ports':[443]}).status_code == 400
+        assert request(client, '/api/network/inspect', {'target':'example.org','ports':[8080]}).status_code == 200
+        assert request(client, '/api/network/inspect', {'target':'another.example.org','ports':[443, 8080]}).status_code == 400
+
+
+@pytest.mark.parametrize('host', ['example.org', '8.8.8.8', '2606:4700:4700::1111'])
+def test_public_web_ports_only_on_request(tmp_path, monkeypatch, host):
+    ip = ip_address('8.8.8.8' if host == 'example.org' else host)
+    calls = []
+
+    def fixture_dial(address, port, timeout):
+        calls.append((address, port, timeout))
+        return io.BytesIO()
+
+    monkeypatch.setattr(inspector, 'resolve_public', lambda _: (ip,))
+    monkeypatch.setattr(inspector, '_fetch_chain', lambda *a, **kw: ([], None))
+    monkeypatch.setattr(inspector, 'lookup_dns', lambda *a: {})
+    monkeypatch.setattr(inspector, 'dial', fixture_dial)
+    with TestClient(create_app(settings(tmp_path)), base_url=HOST) as client:
+        url = '/api/network/inspect'
+        assert request(client, url, {'target': host}).json()['tcp'] == []
+        assert request(client, url, {'target': host, 'ports': [80, 8080]}).status_code == 400
+        assert calls == []
+        assert request(client, url, {'target': host, 'ports': [80, 443]}).status_code == 200
+        assert calls == [(ip, 80, 1.5), (ip, 443, 1.5)]
 
 
 @pytest.mark.skipif(not shutil.which('ffmpeg'), reason='FFmpeg executable required')
@@ -319,3 +342,40 @@ def test_expired_orphan_workspace_is_removed_while_upload_is_active(tmp_path):
         jobs.purge()
         assert active.is_dir() and not orphan.exists()
         jobs.discard(active)
+
+
+def test_download_names_survive_restart(tmp_path):
+    from urllib.parse import quote
+    cfg = settings(tmp_path)
+    app = create_app(cfg)
+    title = 'Мой   ролик / \\ : * ? " < > | Test\r\n123'
+    with TestClient(app, base_url=HOST):
+        jobs = app.state.jobs
+        folder = jobs.stage()
+        (folder / 'track.mp3').write_bytes(b'audio')
+        (folder / 'clip.mp4').write_bytes(b'video')
+        jobs.jobs['sample'] = {}
+        jobs._save('sample', folder, 'Playlist', titles={'clip.mp4': title, 'track.mp3': 'Трек'})
+        original = jobs.jobs['sample']['files']
+    with TestClient(create_app(cfg), base_url=HOST) as client:
+        history = client.get('/api/media/history').json()
+        assert len(history) == 2
+        for item in history:
+            assert item in original
+            video = item['filename'].endswith('.mp4')
+            assert item['title'] == (title if video else 'Трек')
+            expected = 'Мой ролик Test 123.mp4' if video else 'Трек.mp3'
+            fallback = 'Test 123.mp4' if video else 'Media.mp3'
+            assert item['download_name'] == expected
+            response = client.get('/api/media/file/' + item['filename'])
+            assert response.content == (b'video' if video else b'audio')
+            assert response.headers['content-disposition'] == (
+                f"""attachment; filename="{fallback}"; filename*=UTF-8''{quote(expected)}""")
+
+
+@pytest.mark.parametrize('title', ['😀' * 300, 'А' * 240, 'NUL', ' . ', 'Clip.mp3'])
+def test_download_name_limits(title):
+    from backend.app.names import download_name
+    name = download_name({'filename': 'a' * 32 + '.mp3', 'title': title})
+    assert len(name) <= 120 and len(name.encode()) <= 255
+    assert name.endswith('.mp3') and name not in ('NUL.mp3', '.mp3', 'Clip.mp3.mp3')

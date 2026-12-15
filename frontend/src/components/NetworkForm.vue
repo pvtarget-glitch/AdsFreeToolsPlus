@@ -4,7 +4,7 @@
     <input id="network-target" v-model.trim="target" placeholder="example.org" required maxlength="8192" />
     <label for="network-ports">Optional TCP ports (up to 4, comma-separated)</label>
     <input id="network-ports" v-model.trim="ports" placeholder="80, 443" maxlength="28" />
-    <small class="server-muted">TCP checks only work for exact hosts approved by the operator. HTTP and DNS diagnostics work without enabling TCP checks.</small>
+    <small class="server-muted">Leave blank to skip TCP checks. Ports 80 and 443 are available on a single public host. Other ports require an exact host entry in TCP_PROBE_HOSTS.</small>
     <button class="btn" :disabled="busy">{{ busy ? 'Checking…' : 'Inspect host' }}</button>
     <p v-if="error" class="server-error" role="alert">{{ error }}</p>
   </form>

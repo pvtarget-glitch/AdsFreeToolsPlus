@@ -28,7 +28,34 @@ try {
       await page.getByRole('button', {name:'Sign in'}).click()
     }
   }
-  await route('server-media-converter', 'Native FFmpeg Converter')
+  for (const dark of [false, true]) {
+    await page.evaluate(value => localStorage.setItem('darkMode', String(value)), dark)
+    await page.reload()
+    for (const [path, title] of [
+      ['media-downloader', 'Universal Media Downloader'],
+      ['network-inspector', 'Network, DNS & TLS Inspector'],
+      ['web-reader', 'Web Page to Markdown'],
+      ['server-media-converter', 'Native FFmpeg Converter'],
+    ]) {
+      await route(path, title)
+      await page.locator('.server-panel').first().waitFor()
+      const choices = page.locator('.server-panel input:is([type=checkbox], [type=radio])')
+      assert.equal(await choices.count(), path === 'server-media-converter' ? 1 : 0)
+      if (path !== 'server-media-converter') continue
+      const box = page.getByRole('checkbox', {name:'Extract audio only'})
+      const label = page.getByText('Extract audio only', {exact:true})
+      const a = await box.boundingBox(), b = await label.boundingBox()
+      assert.equal(a.width, 18)
+      assert.equal(a.height, 18)
+      assert.equal(b.x - a.x - a.width, 10)
+      assert(Math.abs(a.y + a.height / 2 - b.y - b.height / 2) <= 1)
+      await label.click()
+      assert(await box.isChecked())
+      assert.equal(await page.getByLabel('Output format').inputValue(), 'mp3')
+      await box.press('Space')
+      assert(!(await box.isChecked()))
+    }
+  }
   await page.getByLabel('Output format').selectOption('mp3')
   await page.getByLabel('Local video or audio').setInputFiles({
     name: 'tone.wav', mimeType:'audio/wav', buffer: audioFixture(),
@@ -46,6 +73,11 @@ try {
 
   await route('media-downloader', 'Universal Media Downloader')
   await page.getByText('Download history', {exact:true}).waitFor()
+  const historyLink = page.locator('a[download]').filter({hasText: 'Download'}).first()
+  assert.equal(await historyLink.getAttribute('download'), 'Converted media.mp3')
+  const [saved] = await Promise.all([page.waitForEvent('download'), historyLink.click()])
+  assert.equal(saved.suggestedFilename(), 'Converted media.mp3')
+  assert.equal(await saved.failure(), null)
   await page.getByText('Operator options').click()
   await page.getByRole('button',{name:'Update yt-dlp'}).click()
   await page.getByText(/never installs code from a web request/).waitFor()
@@ -70,16 +102,28 @@ try {
   await page.getByText(/200 · 23 ms/).waitFor()
 
   await route('web-reader', 'Web Page to Markdown')
+  await page.setViewportSize({width: 360, height: 800})
+  const longUrl = 'https://example.org/' + 'a'.repeat(1200)
+  async function checkWrap() {
+    const overflow = await page.locator('.reader-output, .reader-output textarea, .reader-output pre, .reader-output a')
+      .evaluateAll(nodes => nodes.filter(n => n.scrollWidth > n.clientWidth + 1).map(n => n.tagName))
+    assert.deepEqual(overflow, [])
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+  }
   await page.route('**/api/reader', r => r.fulfill({json:{
-    title:'Reader fixture',url:'https://example.org/',markdown:'# Reader fixture',text:'Reader fixture',
-    metadata:[{name:'og:title',content:'Reader fixture'}],links:[],
+    title:'Reader fixture',url:longUrl,markdown:'# ' + longUrl,text:longUrl,
+    metadata:[{name:'og:url',content:longUrl}],links:[{url:longUrl,text:longUrl}],
   }}))
   await page.getByLabel('Public web page URL').fill('https://example.org/article')
   await page.getByRole('button',{name:'Extract page'}).click()
   await page.getByRole('heading',{name:'Reader fixture'}).waitFor()
-  assert.equal(await page.getByLabel('Markdown output').inputValue(), '# Reader fixture')
+  assert.equal(await page.getByLabel('Markdown output').inputValue(), '# ' + longUrl)
+  await page.locator('.reader-output summary').first().click()
+  await page.locator('.reader-output summary').last().click()
+  await checkWrap()
   await page.getByRole('button',{name:'Plain text'}).click()
-  assert.equal(await page.getByLabel('Plain text output').inputValue(), 'Reader fixture')
+  assert.equal(await page.getByLabel('Plain text output').inputValue(), longUrl)
+  await checkWrap()
   assert.deepEqual(errors, [])
   console.log('Media metadata, network display and reader UI exercised with deterministic upstream fixtures')
 } finally {

@@ -1,7 +1,7 @@
 export const tools = [
 	{ id: 'media-downloader', to: '/media-downloader', icon: '⬇️', title: 'Universal Media Downloader', description: 'Inspect and download authorized media on this server', category: 'Server Tools', server: true },
 	{ id: 'server-media-converter', to: '/server-media-converter', icon: '🎞️', title: 'Native FFmpeg Converter', description: 'Convert local media using native FFmpeg', category: 'Server Tools', server: true },
-	{ id: 'network-inspector', to: '/network-inspector', icon: '🧭', title: 'Network, DNS & TLS Inspector', description: 'Inspect one public host and operator-approved TCP ports', category: 'Server Tools', server: true },
+	{ id: 'network-inspector', to: '/network-inspector', icon: '🧭', title: 'Network, DNS & TLS Inspector', description: 'Inspect one public host and optional TCP ports', category: 'Server Tools', server: true },
 	{ id: 'web-reader', to: '/web-reader', icon: '📃', title: 'Web Page to Markdown', description: 'Extract readable text, links and metadata from a page', category: 'Server Tools', server: true },
 
 	// Text & Data

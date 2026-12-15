@@ -65,7 +65,27 @@ onMounted(check)
 .server-panel { display: grid; align-content: start; gap: .8rem; min-width: 0; padding: clamp(1rem, 3vw, 1.5rem); background: var(--bg-secondary); border: 1px solid var(--border); border-radius: var(--radius-lg); }
 .server-panel h2 { margin: 0; }
 .server-panel label { font-weight: 600; }
-.server-panel input:not([type=checkbox]), .server-panel textarea, .server-panel select { width: 100%; }
+.server-panel input:not([type=checkbox]):not([type=radio]), .server-panel textarea, .server-panel select { width: 100%; }
+.server-panel .server-choice {
+  display: inline-flex;
+  justify-self: start;
+  align-items: center;
+  gap: 10px;
+  cursor: pointer;
+}
+.server-panel input:is([type=checkbox], [type=radio]) {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+  margin: 0;
+  padding: 0;
+  cursor: pointer;
+  accent-color: var(--accent);
+}
+.server-panel input:is([type=checkbox], [type=radio]):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
 .server-grid, .server-actions, .server-session { display: flex; flex-wrap: wrap; align-items: center; gap: .65rem; }
 .server-grid > div { flex: 1 1 180px; display: grid; gap: .3rem; }
 .server-actions { justify-content: flex-start; }

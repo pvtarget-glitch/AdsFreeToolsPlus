@@ -46,9 +46,9 @@
     <p v-if="!history.length" class="server-muted">No files saved yet.</p>
     <ul class="server-list">
       <li v-for="file in history" :key="file.filename">
-        <div><strong>{{ file.title }}</strong><br /><span class="server-muted">{{ bytes(file.bytes) }}</span></div>
+        <div><strong>{{ file.download_name || file.title }}</strong><br /><span class="server-muted">{{ bytes(file.bytes) }}</span></div>
         <div class="server-actions">
-          <a class="btn btn-outline" :href="fileUrl(file)" download>Download</a>
+          <a class="btn btn-outline" :href="fileUrl(file)" :download="file.download_name || ''">Download</a>
           <button type="button" class="btn btn-outline" @click="remove(file)">Delete</button>
         </div>
       </li>

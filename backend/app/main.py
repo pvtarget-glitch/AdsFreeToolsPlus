@@ -20,6 +20,7 @@ from starlette.staticfiles import StaticFiles
 
 from .config import Settings
 from .inspector import inspect_network, read_page
+from .names import disposition
 from .jobs import Busy, JobStore, atomic_write, data_path
 from .transport import NetworkPolicyError, REDIRECTS, open_url, parse_target, read_limited, safe_redirect
 
@@ -372,7 +373,9 @@ def create_app(settings=None):
             path = data_path(jobs().downloads, filename)
         except FileNotFoundError as exc:
             raise HTTPException(404, 'File not found') from exc
-        return FileResponse(path, filename=filename, media_type='application/octet-stream')
+        name = await asyncio.to_thread(jobs().attachment_name, filename)
+        return FileResponse(path, media_type='application/octet-stream',
+                            headers={'Content-Disposition': disposition(name)})
 
     @app.delete('/api/media/file/{filename}')
     async def delete_file(filename: str, request: Request):

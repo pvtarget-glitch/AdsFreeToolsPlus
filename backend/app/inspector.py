@@ -85,8 +85,8 @@ def inspect_network(value, ports, approved):
         request_urls = [f'https://{authority}/', f'http://{authority}/']
     ips = resolve_public(host)
     ports = list(dict.fromkeys(ports))
-    if ports and host not in approved:
-        raise NetworkPolicyError('TCP checks require this exact host in TCP_PROBE_HOSTS')
+    if host not in approved and any(port not in (80, 443) for port in ports):
+        raise NetworkPolicyError('Ports other than 80 and 443 require this exact host in TCP_PROBE_HOSTS')
     checks = []
     for url in request_urls:
         try:
@@ -97,7 +97,7 @@ def inspect_network(value, ports, approved):
         except (OSError, ValueError):
             checks.append({'url': url, 'error': 'Unreachable, timed out or blocked by destination policy'})
     results = []
-    # One verified address and a short operator-approved list, not a discovery scan.
+    # One verified address and a short manually requested list, not a discovery scan.
     if ports:
         ip = sorted(ips, key=lambda a: a.version != 4)[0]
         for port in ports:

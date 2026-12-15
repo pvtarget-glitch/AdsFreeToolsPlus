@@ -18,7 +18,10 @@
         <select id="convert-height" v-model="height"><option value="">Keep original</option><option value="1080">1080p</option><option value="720">720p</option><option value="480">480p</option></select>
       </div>
     </div>
-    <label><input v-model="audioOnly" type="checkbox" /> Extract audio only</label>
+    <label class="server-choice">
+      <input v-model="audioOnly" type="checkbox" />
+      <span>Extract audio only</span>
+    </label>
     <p class="server-muted">The file is uploaded to your server, not converted in the browser. Output expires according to the server's cleanup settings.</p>
     <button class="btn" :disabled="!file || busy || (active && !['complete','failed'].includes(active.status))">{{ busy ? 'Uploading…' : 'Convert on server' }}</button>
     <p v-if="error" class="server-error" role="alert">{{ error }}</p>

@@ -16,6 +16,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from .broker import EgressBroker
+from .names import download_name
 
 EXTENSIONS = {'mp3', 'm4a', 'flac', 'mp4', 'mkv', 'webm', 'wav', 'ogg', 'opus', 'aac'}
 FILENAME_RE = re.compile(r'[a-f0-9]{32}\.(?:' + '|'.join(sorted(EXTENSIONS)) + r')$')
@@ -142,6 +143,8 @@ class JobStore:
                         if now - last_emit[0] > .2:
                             last_emit[0] = now
                             self.update(ident, **{k: e[k] for k in REPORT_KEYS if k in e})
+                    elif e.get('kind') == 'title':
+                        result.setdefault('titles', {})[e['output']] = e['title']
                     elif e.get('kind') == 'media':
                         result['info'] = e['info']
                     elif e.get('kind') == 'failure':
@@ -203,7 +206,8 @@ class JobStore:
                         raise ValueError('No media metadata was returned')
                     self.update(ident, status='complete', percent=100, info=result['info'])
                 else:
-                    self._save(ident, folder, result.get('info', {}).get('title', 'Downloaded media'))
+                    self._save(ident, folder, result.get('info', {}).get('title', 'Downloaded media'),
+                               titles=result.get('titles'))
         except ValueError as exc:
             self.update(ident, status='failed', error=str(exc)[:240])
         except Exception:
@@ -214,7 +218,7 @@ class JobStore:
                 self.working.discard(folder)
             self.slots.release()
 
-    def _save(self, ident, folder, title, before=None):
+    def _save(self, ident, folder, title, before=None, *, titles=None):
         files = []
         total = 0
         for p in sorted(folder.iterdir()):
@@ -228,7 +232,7 @@ class JobStore:
             if not length or total > self.max_output:
                 raise ValueError('Output size exceeds limits')
             name = uuid.uuid4().hex + '.' + ext
-            files.append((p, {'filename': name, 'title': str(title)[:240], 'bytes': length,
+            files.append((p, {'filename': name, 'title': str((titles or {}).get(p.name) or title)[:240], 'bytes': length,
                               'created_at': time.time(), 'before_bytes': before}))
         if not files:
             raise ValueError('No supported output file was generated')
@@ -250,20 +254,32 @@ class JobStore:
                     dest.unlink(missing_ok=True)
                     dest.with_name(dest.name + '.json').unlink(missing_ok=True)
                 raise
-        self.update(ident, status='complete', percent=100, files=[x[1] for x in files])
+        self.update(ident, status='complete', percent=100, files=[dict(item, download_name=download_name(item))
+                                                               for _, item in files])
+
+    def catalog_entry(self, name):
+        with self.lock:
+            path = data_path(self.downloads, name)
+            meta = path.with_name(name + '.json')
+            if meta.is_symlink() or not meta.is_file() or meta.stat().st_size > 4096:
+                raise FileNotFoundError()
+            item = json.loads(meta.read_bytes())
+            if item['filename'] != name:
+                raise ValueError('Mismatched catalog record')
+            return dict(item, download_name=download_name(item))
+
+    def attachment_name(self, name):
+        try:
+            return self.catalog_entry(name)['download_name']
+        except (ValueError, OSError, KeyError, TypeError):
+            return download_name({'filename': name})
 
     def history(self):
         out = []
         with self.lock:
             for p in self.downloads.glob('*.json'):
-                if p.is_symlink() or not p.is_file() or p.stat().st_size > 4096:
-                    continue
                 try:
-                    item = json.loads(p.read_bytes())
-                    name = p.name.removesuffix('.json')
-                    data_path(self.downloads, name)
-                    if name == item['filename']:
-                        out.append(item)
+                    out.append(self.catalog_entry(p.name.removesuffix('.json')))
                 except (ValueError, OSError, KeyError, TypeError):
                     continue
         return sorted(out, key=lambda x: -x['created_at'])[:120]
