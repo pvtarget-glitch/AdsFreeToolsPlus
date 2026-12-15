@@ -62,7 +62,7 @@ class JobStore:
         self.pool = ThreadPoolExecutor(max_workers=slots)
         self.slots = threading.BoundedSemaphore(slots)
         self.lock = threading.RLock()
-        self.jobs, self.procs, self.staging = {}, {}, set()
+        self.jobs, self.procs, self.staging, self.working = {}, {}, set(), set()
         self.closed = False
         for directory in (self.data, self.downloads, self.config, self.work):
             directory.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -112,6 +112,7 @@ class JobStore:
         with self.lock:
             self.jobs[ident] = {'id': ident, 'kind': kind, 'status': 'queued', 'created_at': time.time()}
             self.staging.discard(folder)
+            self.working.add(folder)
         self.pool.submit(self._run, ident, folder, opts, proxy)
         return self.snapshot(ident)
 
@@ -209,6 +210,8 @@ class JobStore:
             self.update(ident, status='failed', error='The media job could not finish. Check server configuration and input.')
         finally:
             shutil.rmtree(folder, ignore_errors=True)
+            with self.lock:
+                self.working.discard(folder)
             self.slots.release()
 
     def _save(self, ident, folder, title, before=None):
@@ -279,10 +282,11 @@ class JobStore:
                     continue
                 if FILENAME_RE.fullmatch(p.name) or (p.suffix == '.json' and FILENAME_RE.fullmatch(p.stem)):
                     p.unlink(missing_ok=True)
-            if not self.jobs:
-                for p in self.work.iterdir():
-                    if p.is_dir() and not p.is_symlink() and re.fullmatch(r'[a-f0-9]{32}', p.name) and p.stat().st_mtime < cutoff:
-                        shutil.rmtree(p, ignore_errors=True)
+            for p in self.work.iterdir():
+                if p in self.staging or p in self.working:
+                    continue
+                if p.is_dir() and not p.is_symlink() and re.fullmatch(r'[a-f0-9]{32}', p.name) and p.stat().st_mtime < cutoff:
+                    shutil.rmtree(p, ignore_errors=True)
             ages = sorted(((id_, j['created_at']) for id_, j in self.jobs.items()
                            if j['status'] in ('complete', 'failed')), key=lambda row: -row[1])
             for i, (id_, age) in enumerate(ages):

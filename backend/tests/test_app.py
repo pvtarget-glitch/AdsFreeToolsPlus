@@ -302,3 +302,20 @@ def test_socks_proxy_gets_pinned_ipv4_no_domain(monkeypatch):
     proxy = transport.Proxy.parse('socks5://127.0.0.1:1080')
     with transport.open_tunnel(proxy, ip_address('8.8.8.8'), 443):
         assert sock.written == b'\x05\x01\x00\x05\x01\x00\x01\x08\x08\x08\x08\x01\xbb'
+
+
+
+def test_expired_orphan_workspace_is_removed_while_upload_is_active(tmp_path):
+    cfg = settings(tmp_path)
+    app = create_app(cfg)
+    with TestClient(app, base_url=HOST):
+        jobs = app.state.jobs
+        active = jobs.stage()
+        orphan = jobs.work / ('a' * 32)
+        orphan.mkdir()
+        old = time.time() - 25 * 3600
+        os.utime(active, (old, old))
+        os.utime(orphan, (old, old))
+        jobs.purge()
+        assert active.is_dir() and not orphan.exists()
+        jobs.discard(active)
