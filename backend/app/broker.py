@@ -9,13 +9,15 @@ import socketserver
 import threading
 import time
 
+from . import diagnostics as diag
 from .transport import NetworkPolicyError, open_url
 
 
 class EgressBroker:
     """Private inherited control socket; send a fresh connected Unix FD per request."""
-    def __init__(self, *, proxy=None, max_bytes=805306368, seconds=1200, max_calls=1000):
+    def __init__(self, *, proxy=None, max_bytes=2048 * 1024**2, seconds=1200, max_calls=10000):
         self.proxy = proxy
+        self.failure = None
         self.bytes_left = max_bytes
         self.calls_left = max_calls
         self.deadline = time.monotonic() + seconds
@@ -27,8 +29,12 @@ class EgressBroker:
         with self.lock:
             self.bytes_left -= size
             self.calls_left -= count
-            if self.bytes_left < 0 or self.calls_left < 0 or time.monotonic() >= self.deadline:
-                raise NetworkPolicyError('Media job exceeded the transfer limit')
+            if self.bytes_left < 0:
+                raise ValueError(diag.SIZE)
+            if self.calls_left < 0:
+                raise ValueError(diag.CALLS)
+            if time.monotonic() >= self.deadline:
+                raise TimeoutError()
 
     def serve(self):
         try:
@@ -74,6 +80,7 @@ class BrokerHandler(socketserver.StreamRequestHandler):
             return
         started = False
         try:
+            self.server.failure = None
             self.server.spend(count=1)
             raw = self.rfile.readline(800_000)
             if not raw.endswith(b'\n'):
@@ -85,9 +92,10 @@ class BrokerHandler(socketserver.StreamRequestHandler):
             with open_url(msg['url'], method=msg['method'], headers=msg['headers'], body=payload,
                           proxy=self.server.proxy, media=True) as upstream:
                 r = upstream.response
+                self.server.failure = {403: diag.DENIED, 429: diag.RATE}.get(r.status)
                 hint = r.getheader('Content-Length')
                 if msg['method'] != 'HEAD' and hint and hint.isdigit() and int(hint) > self.server.bytes_left:
-                    raise NetworkPolicyError('Upstream response exceeds remaining transfer limit')
+                    raise ValueError(diag.SIZE)
                 if r.getheader('Content-Encoding', 'identity').lower() not in ('identity', ''):
                     raise NetworkPolicyError('Unexpected compressed HTTP response')
                 headers = [(k, v) for k, v in r.getheaders()
@@ -109,6 +117,10 @@ class BrokerHandler(socketserver.StreamRequestHandler):
                     self.server.spend(size=len(block))
                     self.wfile.write(len(block).to_bytes(4, "big") + block)
         except Exception as exc:
+            if str(exc) in (diag.SIZE, diag.CALLS):
+                self.server.failure = str(exc)
+            elif not self.server.failure:
+                self.server.failure = diag.classify(exc)
             # Never include upstream URLs, response content or cookies in diagnostics.
             if not started:
                 try:

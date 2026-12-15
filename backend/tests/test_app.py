@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
 from backend.app import broker, inspector, transport
+from backend.app import diagnostics as diag
 from backend.app.config import Settings
 from backend.app.jobs import data_path
 from backend.app.main import create_app
@@ -379,3 +380,92 @@ def test_download_name_limits(title):
     name = download_name({'filename': 'a' * 32 + '.mp3', 'title': title})
     assert len(name) <= 120 and len(name.encode()) <= 255
     assert name.endswith('.mp3') and name not in ('NUL.mp3', '.mp3', 'Clip.mp3.mp3')
+
+
+@pytest.mark.parametrize('kind', ['hls', 'dash'])
+def test_segmented_download_via_worker(tmp_path, monkeypatch, kind):
+    """Real manifests, fragments, redirects, yt-dlp, Unix broker and FFmpeg."""
+    fixture = tmp_path / 'fixture'
+    fixture.mkdir()
+    manifest = 'stream.m3u8' if kind == 'hls' else 'stream.mpd'
+    mime = 'application/vnd.apple.mpegurl' if kind == 'hls' else 'application/dash+xml'
+    mux = ['-hls_time', '1', '-hls_list_size', '0'] if kind == 'hls' else ['-seg_duration', '1']
+    subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=9',
+                    '-c:a', 'aac', '-f', kind, *mux, manifest], cwd=fixture, check=True)
+    served = set()
+
+    def staged_http(url, **opts):
+        from urllib.parse import urlsplit
+        name = urlsplit(url).path.split('/')[-1]
+        if name == manifest:
+            return fake_response(url, (fixture / name).read_bytes(), typ=mime)
+        if '/cdn/' not in url:
+            return fake_response(url, b'', 302, headers=[('Location', '/cdn/' + name)])
+        served.add(name)
+        return fake_response(url, (fixture / name).read_bytes(), typ='application/octet-stream')
+
+    monkeypatch.setattr(broker, 'open_url', staged_http)
+    with TestClient(create_app(settings(tmp_path)), base_url=HOST) as client:
+        url = 'https://media.example.org/' + manifest
+        r = request(client, '/api/media/download', {'url':url, 'preset':'mp3'})
+        result = await_job(client, r.json())
+        assert len(served) >= 8
+        output = tmp_path / 'data' / 'downloads' / result['files'][0]['filename']
+        duration = subprocess.check_output(['ffprobe', '-v', 'error', '-show_entries', 'format=duration',
+                                            '-of', 'csv=p=0', str(output)])
+        assert 8.9 < float(duration) < 9.5
+
+
+@pytest.mark.parametrize('message, expected', [
+    ('HTTP Error 403: Forbidden', diag.DENIED),
+    ('Sign in to confirm your age', diag.DENIED),
+    ('login required', diag.DENIED),
+    ('HTTP Error 429', diag.RATE),
+    ('Too Many Requests', diag.RATE),
+    ('[Errno 27] File too large', diag.SIZE),
+    ('Read timed out', diag.TIMEOUT),
+    ('Connection reset by peer', diag.TIMEOUT),
+    ('Destination denied', diag.POLICY),
+    ('Unknown error', diag.UNKNOWN),
+])
+def test_safe_media_diagnostic(message, expected):
+    err = RuntimeError(f'{message}: /app/data/private?token=secret')
+    assert diag.classify(err) == expected
+    assert 'secret' not in diag.classify(err)
+
+
+@pytest.mark.parametrize('reason', [diag.DENIED, diag.RATE, diag.TIMEOUT, diag.SIZE, diag.POLICY])
+def test_real_worker_reports_broker_reason(tmp_path, monkeypatch, reason):
+    def staged_http(url, **opts):
+        if reason == diag.POLICY:
+            raise transport.NetworkPolicyError('private /app/path')
+        if reason == diag.TIMEOUT:
+            raise ConnectionResetError('private details')
+        if reason == diag.SIZE:
+            return fake_response(url, b'', headers=[('Content-Length', str(9 * 1024**2))])
+        return fake_response(url, b'private details', 403 if reason == diag.DENIED else 429)
+
+    monkeypatch.setattr(broker, 'open_url', staged_http)
+    with TestClient(create_app(settings(tmp_path)), base_url=HOST) as client:
+        r = request(client, '/api/media/download', {'url':MEDIA, 'preset':'mp3'})
+        job_id = r.json()['id']
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline:
+            job = client.get('/api/jobs/' + job_id).json()
+            if job['status'] in ('complete', 'failed'):
+                assert job['status'] == 'failed' and job['error'] == reason, job
+                return
+            time.sleep(.25)
+        pytest.fail('Worker did not terminate')
+
+
+def test_media_limits(monkeypatch):
+    monkeypatch.delenv('MAX_OUTPUT_MIB', raising=False)
+    assert Settings.from_env().max_output == 2048 * 1024**2
+    monkeypatch.setenv('MAX_OUTPUT_MIB', '768')
+    assert Settings.from_env().max_output == 768 * 1024**2
+    with broker.EgressBroker() as gateway:
+        for _ in range(1200):
+            gateway.spend(count=1)
+        with pytest.raises(ValueError, match='budget exhausted'):
+            gateway.spend(count=gateway.calls_left + 1)

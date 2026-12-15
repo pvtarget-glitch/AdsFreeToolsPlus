@@ -15,6 +15,7 @@ import urllib.request
 from email.message import Message
 from pathlib import Path
 
+from .diagnostics import classify
 from .sandbox import restrict_worker
 from .transport import REDIRECTS, parse_target, safe_redirect
 
@@ -218,7 +219,7 @@ def media(params):
         'restrictfilenames': True, 'trim_file_name': 96,
         'cachedir': False, 'enable_file_urls': False, 'proxy': '',
         'noplaylist': False, 'playlistend': 20, 'max_downloads': 21,
-        'fragment_retries': 1, 'retries': 1, 'extractor_retries': 1,
+        'skip_unavailable_fragments': False, 'fragment_retries': 1, 'retries': 1, 'extractor_retries': 1,
         'hls_prefer_native': True, 'concurrent_fragment_downloads': 1,
         'socket_timeout': 10, 'progress_hooks': [progress],
         'max_filesize': params['limit'], 'ignoreerrors': False,
@@ -334,6 +335,6 @@ if __name__ == '__main__':
             convert(params)
         else:
             media(params)
-    except Exception:
-        write_event('failure', message='The media could not be processed. Check source, format, and server limits.')
+    except Exception as exc:
+        write_event('failure', message=classify(exc))
         sys.exit(1)

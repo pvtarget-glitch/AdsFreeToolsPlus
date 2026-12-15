@@ -15,6 +15,7 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+from . import diagnostics as diag
 from .broker import EgressBroker
 from .names import download_name
 
@@ -51,7 +52,7 @@ class Busy(ValueError):
 
 
 class JobStore:
-    def __init__(self, data, *, ttl_hours=24, max_file=268435456, max_output=805306368, slots=2,
+    def __init__(self, data, *, ttl_hours=24, max_file=268435456, max_output=2048 * 1024**2, slots=2,
                  total_output=2147483648, job_seconds=1200):
         self.data = Path(data).resolve()
         self.downloads, self.config = self.data / 'downloads', self.data / 'config'
@@ -109,7 +110,7 @@ class JobStore:
                 self.slots.release()
                 raise
         opts = dict(opts, action=kind,
-                    limit=min(self.max_output, 536870912) if kind != 'info' else 16 * 1024 * 1024)
+                    limit=self.max_output if kind != 'info' else 16 * 1024 * 1024)
         with self.lock:
             self.jobs[ident] = {'id': ident, 'kind': kind, 'status': 'queued', 'created_at': time.time()}
             self.staging.discard(folder)
@@ -148,7 +149,7 @@ class JobStore:
                     elif e.get('kind') == 'media':
                         result['info'] = e['info']
                     elif e.get('kind') == 'failure':
-                        result['error'] = e['message']
+                        result['error'] = e['message'] if e['message'] in diag.MESSAGES else diag.UNKNOWN
                 except (ValueError, KeyError, TypeError):
                     continue
 
@@ -161,7 +162,7 @@ class JobStore:
                 code = proc.wait(timeout=timeout)
             except subprocess.TimeoutExpired as exc:
                 self.kill(proc)
-                raise ValueError('The job exceeded its time limit') from exc
+                raise ValueError(diag.TIMEOUT if options['action'] == 'download' else 'The job exceeded its time limit') from exc
             thread.join(timeout=3)
             if code:
                 raise ValueError(result.get('error', 'Media worker failed. Check source and server limits.'))
@@ -200,7 +201,13 @@ class JobStore:
                 seconds = min(self.job_seconds, 45 if kind == 'info' else self.job_seconds)
                 with EgressBroker(proxy=proxy, max_bytes=opts['limit'], seconds=seconds) as gateway:
                     opts['broker_fd'] = gateway.child.fileno()
-                    result = self._invoke(ident, folder, opts, seconds, pass_fds=(gateway.child.fileno(),))
+                    try:
+                        result = self._invoke(ident, folder, opts, seconds, pass_fds=(gateway.child.fileno(),))
+                    except ValueError as exc:
+                        # yt-dlp may wrap a broker failure in a generic extractor error.
+                        if gateway.failure and gateway.failure != diag.UNKNOWN and str(exc) == diag.UNKNOWN:
+                            raise ValueError(gateway.failure) from None
+                        raise
                 if kind == 'info':
                     if 'info' not in result:
                         raise ValueError('No media metadata was returned')
@@ -230,7 +237,7 @@ class JobStore:
             length = p.stat().st_size
             total += length
             if not length or total > self.max_output:
-                raise ValueError('Output size exceeds limits')
+                raise ValueError(diag.SIZE if length else 'The media file is empty.')
             name = uuid.uuid4().hex + '.' + ext
             files.append((p, {'filename': name, 'title': str((titles or {}).get(p.name) or title)[:240], 'bytes': length,
                               'created_at': time.time(), 'before_bytes': before}))

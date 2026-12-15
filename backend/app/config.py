@@ -40,7 +40,7 @@ class Settings:
             proxies={p.strip(): Proxy.parse(p.strip()) for p in os.environ.get('MEDIA_ALLOWED_PROXIES', '').split(',') if p.strip()},
             cleanup_hours=setting_int('CLEANUP_HOURS', 24, 1, 720),
             max_file=setting_int('MAX_UPLOAD_MIB', 250, 1, 512) * 1024 ** 2,
-            max_output=setting_int('MAX_OUTPUT_MIB', 768, 5, 1024) * 1024 ** 2,
+            max_output=setting_int('MAX_OUTPUT_MIB', 2048, 5, 2048) * 1024 ** 2,
             slots=setting_int('MEDIA_SLOTS', 2, 1, 4),
             secure_cookies=os.environ.get('SECURE_COOKIES', '').lower() in {'true', '1'},
         )

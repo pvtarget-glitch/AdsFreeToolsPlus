@@ -14,7 +14,7 @@ services:
       TCP_PROBE_HOSTS: "${TCP_PROBE_HOSTS:-}"
       CLEANUP_HOURS: "${CLEANUP_HOURS:-24}"
       MAX_UPLOAD_MIB: "${MAX_UPLOAD_MIB:-250}"
-      MAX_OUTPUT_MIB: "${MAX_OUTPUT_MIB:-768}"
+      MAX_OUTPUT_MIB: "${MAX_OUTPUT_MIB:-2048}"
       MEDIA_SLOTS: "${MEDIA_SLOTS:-2}"
     volumes:
       - ./data/downloads:/app/data/downloads

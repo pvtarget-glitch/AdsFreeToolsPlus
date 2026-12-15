@@ -44,7 +44,7 @@ docker compose up -d
 | `APP_PASSWORD` | empty | Optional single-operator password for API and WebSocket. Required for cookie upload or proxy selection. |
 | `CLEANUP_HOURS` | `24` | Generated-file and job-history retention. The active input is deleted after a job completes. |
 | `MAX_UPLOAD_MIB` | `250` | Maximum conversion input size. |
-| `MAX_OUTPUT_MIB` | `768` | Output and transfer budget; each worker is additionally capped per file. |
+| `MAX_OUTPUT_MIB` | `2048` | 5–2048 MiB per job for transfers and outputs, also enforced per file. Metadata jobs use 16 MiB. Retained files share a separate 2 GiB storage quota. |
 | `MEDIA_SLOTS` | `2` | Concurrent media jobs. Requests can be retried if slots are occupied. |
 | `TCP_PROBE_HOSTS` | empty | Exact host allowlist for TCP checks outside 80/443. Private addresses remain blocked. Only targets you administer or are explicitly authorized to test. |
 | `MEDIA_ALLOWED_PROXIES` | empty | Approved `http://` and `socks5://` routes for the media worker. |
@@ -54,6 +54,8 @@ docker compose up -d
 | `DATA_DIR` | `./data` outside Compose | Persistent storage path. |
 
 HTTP requests accept only HTTP(S) on ports 80 and 443. Every outbound media request uses a private Unix broker; worker subprocesses and their descendants cannot create IP sockets. The broker pins freshly validated public DNS addresses, does not delegate target resolution to a proxy, validates TLS with the actual domain, and rechecks every redirect and secondary fetch. The reader and inspector use the same policy. Private/link-local destinations and metadata ranges are rejected. File, job, transfer and time limits apply. Keep this as a trusted self-hosted tool behind your own network controls, not a public multi-tenant download service.
+
+Each media job has a shared budget of 10,000 broker requests (including fragment redirects), a 20-minute deadline and a cumulative byte cap. Each fragment has its own redirect chain of at most six redirects. Missing fragments fail the job rather than silently producing incomplete media. Errors are mapped to fixed diagnostics for access denial, source throttling, size, timeout and network policy; raw worker output is never sent to the browser.
 
 ## Development and verification
 
