@@ -79,3 +79,12 @@ To test the production entry point, run `npm run build` in `frontend/`, then res
 ## License and attribution
 
 MIT for project-owned code, see [LICENSE](LICENSE). The client is derived from [AdsFreeTools](https://github.com/pvtarget-glitch/AdsFreeTools), base revision `12225524d0b8ec21cf1588cdcf51b9a7fe53e351`; original notices are retained. The Vue build emits third-party notices. Python libraries, system tools, and codecs retain their own licenses.
+
+### Pause, resume and cancel downloads
+
+Paused downloads free a media slot but keep their private partial files and last progress
+until resumed, cancelled, expired by `CLEANUP_HOURS`, or the app is stopped. Resume
+reuses the same job; it may require a free slot. HTTP sources that honor Range can resume
+from the saved offset; sources without Range may restart the current file, and expired
+or changed sources can fail. The byte, request and run-time budgets are not reset by pausing.
+Cancelling discards partial files; finished downloads can still be deleted from history.

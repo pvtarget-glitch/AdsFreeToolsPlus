@@ -211,13 +211,14 @@ def media(params):
             write_event('progress', status='processing' if d['status'] == 'finished' else 'downloading',
                         percent=min(99, round(100 * downloaded / total, 1)) if total else None,
                         bytes=downloaded, total=total or None,
-                        speed=d.get('speed'), eta=d.get('eta'))
+                        speed=d.get('speed') if d['status'] == 'downloading' else None,
+                        eta=d.get('eta') if d['status'] == 'downloading' else None)
 
     options = {
         'quiet': True, 'no_warnings': True, 'noprogress': True, 'nocolor': True,
         'outtmpl': 'entry-%(playlist_index|0)s-%(id).60B.%(ext)s',
         'restrictfilenames': True, 'trim_file_name': 96,
-        'cachedir': False, 'enable_file_urls': False, 'proxy': '',
+        'continuedl': True, 'cachedir': False, 'enable_file_urls': False, 'proxy': '',
         'noplaylist': False, 'playlistend': 20, 'max_downloads': 21,
         'skip_unavailable_fragments': False, 'fragment_retries': 1, 'retries': 1, 'extractor_retries': 1,
         'hls_prefer_native': True, 'concurrent_fragment_downloads': 1,
@@ -242,6 +243,8 @@ def media(params):
         if not re.fullmatch(r'[A-Za-z0-9._-]{1,60}', ident):
             raise ValueError('Invalid format ID')
         options['format'] = f'b*[format_id={ident}]{good}'
+    if params['action'] == 'download':
+        options['download_archive'] = '.aft-download-archive'
     if params['action'] == 'info':
         options['extract_flat'] = 'in_playlist'
         options['quiet'] = True
@@ -254,7 +257,31 @@ def media(params):
                 write_event('title', output=Path(info['filepath']).name, title=str(info['title'])[:240])
             return [], info
 
+    from yt_dlp.postprocessor.ffmpeg import FFmpegExtractAudioPP, FFmpegVideoRemuxerPP
+
+    class AtomicOutput:
+        # Keep interrupted FFmpeg output outside yt-dlp's candidate filenames.
+        def real_run_ffmpeg(self, inputs, outputs, **kwargs):
+            pairs = [(Path(dst), Path(dst).with_name('.aft-ffmpeg-' + Path(dst).name), args)
+                     for dst, args in outputs]
+            write_event('progress', status='processing', speed=None, eta=None)
+            result = super().real_run_ffmpeg(inputs, [(str(tmp), args) for _, tmp, args in pairs], **kwargs)
+            for dst, tmp, _ in pairs:
+                os.replace(tmp, dst)
+            return result
+
+    class SafeAudio(AtomicOutput, FFmpegExtractAudioPP):
+        pass
+
+    class SafeRemux(AtomicOutput, FFmpegVideoRemuxerPP):
+        pass
+
+    configured = options.pop('postprocessors', [])
     with BrokerYoutubeDL(options) as ydl:
+        for config in configured:
+            key = config.pop('key')
+            pp = SafeAudio if key == 'FFmpegExtractAudio' else SafeRemux
+            ydl.add_post_processor(pp(ydl, **config))
         ydl.add_post_processor(RecordTitlePP(ydl), when='after_move')
         item = ydl.extract_info(params['url'], download=params['action'] == 'download')
     write_event('media', info=summarize(item))

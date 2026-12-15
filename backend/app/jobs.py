@@ -22,6 +22,7 @@ from .names import download_name
 EXTENSIONS = {'mp3', 'm4a', 'flac', 'mp4', 'mkv', 'webm', 'wav', 'ogg', 'opus', 'aac'}
 FILENAME_RE = re.compile(r'[a-f0-9]{32}\.(?:' + '|'.join(sorted(EXTENSIONS)) + r')$')
 REPORT_KEYS = ('percent', 'bytes', 'total', 'speed', 'eta', 'status')
+TERMINAL = frozenset(('complete', 'failed', 'cancelled'))
 
 
 def data_path(root, filename, *, must_exist=True):
@@ -66,6 +67,8 @@ class JobStore:
         self.lock = threading.RLock()
         self.jobs, self.procs, self.staging, self.working = {}, {}, set(), set()
         self.closed = False
+        self.controls = {}
+        self.pause_limit = slots
         for directory in (self.data, self.downloads, self.config, self.work):
             directory.mkdir(mode=0o700, parents=True, exist_ok=True)
             if directory.is_symlink() or not directory.is_dir():
@@ -88,7 +91,13 @@ class JobStore:
 
     def update(self, ident, **fields):
         with self.lock:
-            self.jobs[ident].update(fields, updated_at=time.time())
+            if self.jobs[ident].get('status') in TERMINAL | {'pausing', 'paused', 'cancelling'}:
+                return
+            self._update(ident, **fields)
+
+    def _update(self, ident, **fields):
+        self.jobs[ident].update(fields, updated_at=time.time(),
+                                revision=self.jobs[ident].get('revision', 0) + 1)
 
     def snapshot(self, ident=None):
         with self.lock:
@@ -99,24 +108,74 @@ class JobStore:
             return [dict(j) for j in sorted(self.jobs.values(), key=lambda x: -x['created_at'])[:60]]
 
     def submit(self, kind, opts, *, proxy=None, stage=None):
-        if self.closed or not self.slots.acquire(blocking=False):
-            raise Busy('All media slots are occupied; try again shortly')
-        ident = uuid.uuid4().hex
-        folder = stage or self.work / ident
-        if stage is None:
-            try:
-                folder.mkdir(mode=0o700)
-            except Exception:
-                self.slots.release()
-                raise
-        opts = dict(opts, action=kind,
-                    limit=self.max_output if kind != 'info' else 16 * 1024 * 1024)
         with self.lock:
-            self.jobs[ident] = {'id': ident, 'kind': kind, 'status': 'queued', 'created_at': time.time()}
-            self.staging.discard(folder)
-            self.working.add(folder)
-        self.pool.submit(self._run, ident, folder, opts, proxy)
-        return self.snapshot(ident)
+            if self.closed or not self.slots.acquire(blocking=False):
+                raise Busy('All media slots are occupied; try again shortly')
+            ident = uuid.uuid4().hex
+            folder = stage or self.work / ident
+            try:
+                if stage is None:
+                    folder.mkdir(mode=0o700)
+                opts = dict(opts, action=kind,
+                            limit=self.max_output if kind != 'info' else 16 * 1024 * 1024)
+                self.jobs[ident] = {'id': ident, 'kind': kind, 'status': 'queued',
+                                    'created_at': time.time(), 'revision': 0}
+                control = dict(folder=folder, opts=opts, proxy=proxy, stop=None,
+                               bytes_left=opts['limit'], calls_left=10000,
+                               seconds=min(self.job_seconds, 45) if kind == 'info' else self.job_seconds)
+                self.controls[ident] = control
+                self.staging.discard(folder)
+                self.working.add(folder)
+                self.pool.submit(self._run, ident, control)
+            except BaseException:
+                self.slots.release()
+                self.jobs.pop(ident, None)
+                self.controls.pop(ident, None)
+                self.working.discard(folder)
+                shutil.rmtree(folder, ignore_errors=True)
+                raise
+            return self.snapshot(ident)
+
+    def change(self, ident, action):
+        with self.lock:
+            job = self.jobs.get(ident)
+            if job is None:
+                raise KeyError(ident)
+            state = job['status']
+            if job['kind'] != 'download' or state in TERMINAL:
+                raise ValueError('This download is not active')
+            control = self.controls[ident]
+            if action == 'resume':
+                if state != 'paused':
+                    raise ValueError('Download is not paused')
+                if self.closed or not self.slots.acquire(blocking=False):
+                    raise Busy('All media slots are occupied; try again shortly')
+                control['stop'] = None
+                self._update(ident, status='queued', speed=None, eta=None)
+                self.pool.submit(self._run, ident, control)
+            elif action == 'cancel':
+                if state in ('queued', 'paused'):
+                    self._dispose(ident, control['folder'])
+                    if state == 'queued':
+                        self.slots.release()
+                    self._update(ident, status='cancelled', error=None, speed=None, eta=None)
+                else:
+                    control['stop'] = 'cancel'
+                    self._update(ident, status='cancelling', error=None, speed=None, eta=None)
+            elif action == 'pause':
+                if state not in ('queued', 'starting', 'downloading', 'processing'):
+                    raise ValueError('Download cannot be paused in this phase')
+                parked = sum(c['stop'] == 'pause' for c in self.controls.values())
+                if parked >= self.pause_limit:
+                    raise Busy('Too many paused downloads; resume or cancel one first')
+                control['stop'] = 'pause'
+                self._update(ident, status='pausing', speed=None, eta=None)
+            return self.snapshot(ident)
+
+    def _dispose(self, ident, folder):
+        shutil.rmtree(folder, ignore_errors=True)
+        self.controls.pop(ident, None)
+        self.working.discard(folder)
 
     def _invoke(self, ident, folder, options, timeout, pass_fds=()):
         project = str(Path(__file__).resolve().parents[2])
@@ -124,8 +183,8 @@ class JobStore:
                'HOME': str(folder), 'TMPDIR': str(folder), 'PYTHONPATH': project,
                'LANG': 'C.UTF-8', 'PYTHONUNBUFFERED': '1'}
         with self.lock:
-            if self.closed:
-                raise RuntimeError('Server shutting down')
+            if self.closed or self.controls[ident]['stop']:
+                raise RuntimeError('Job stopped')
             proc = subprocess.Popen([sys.executable, '-m', 'backend.app.worker'],
                                     cwd=folder, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                     stderr=subprocess.DEVNULL, start_new_session=True, text=True, pass_fds=pass_fds)
@@ -141,11 +200,11 @@ class JobStore:
                     e = json.loads(line)
                     if e.get('kind') == 'progress':
                         now = time.monotonic()
-                        if now - last_emit[0] > .2:
+                        if e.get('status') == 'processing' or now - last_emit[0] > .2:
                             last_emit[0] = now
                             self.update(ident, **{k: e[k] for k in REPORT_KEYS if k in e})
                     elif e.get('kind') == 'title':
-                        result.setdefault('titles', {})[e['output']] = e['title']
+                        self.controls[ident].setdefault('titles', {})[e['output']] = e['title']
                     elif e.get('kind') == 'media':
                         result['info'] = e['info']
                     elif e.get('kind') == 'failure':
@@ -158,17 +217,34 @@ class JobStore:
         try:
             proc.stdin.write(json.dumps(options) + '\n')
             proc.stdin.close()
-            try:
-                code = proc.wait(timeout=timeout)
-            except subprocess.TimeoutExpired as exc:
-                self.kill(proc)
-                raise ValueError(diag.TIMEOUT if options['action'] == 'download' else 'The job exceeded its time limit') from exc
+            deadline = time.monotonic() + timeout
+            terminate_at = None
+            timed_out = False
+            while os.waitid(os.P_PID, proc.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is None:
+                with self.lock:
+                    stopped = self.closed or self.controls[ident]['stop']
+                if not stopped and time.monotonic() >= deadline:
+                    timed_out = True
+                if stopped or timed_out:
+                    if terminate_at is None:
+                        terminate_at = time.monotonic()
+                        self.kill(proc, signal.SIGTERM)
+                    elif time.monotonic() - terminate_at >= .5:
+                        self.kill(proc)
+                        break
+                time.sleep(.025)
+            # Kill any descendants before reaping the leader: its unreaped PID
+            # prevents reuse of the process-group ID between exit and cleanup.
+            self.kill(proc)
+            code = proc.wait()
+            if timed_out:
+                raise ValueError(diag.TIMEOUT if options['action'] == 'download' else 'The job exceeded its time limit')
             thread.join(timeout=3)
             if code:
                 raise ValueError(result.get('error', 'Media worker failed. Check source and server limits.'))
             return result
         finally:
-            if proc.poll() is None:
+            if proc.returncode is None:
                 self.kill(proc)
             proc.wait()
             thread.join(timeout=3)
@@ -177,20 +253,30 @@ class JobStore:
                 self.procs.pop(ident, None)
 
     @staticmethod
-    def kill(proc):
+    def kill(proc, sig=signal.SIGKILL):
         try:
-            os.killpg(proc.pid, signal.SIGKILL)
+            os.killpg(proc.pid, sig)
         except ProcessLookupError:
             pass
 
-    def _run(self, ident, folder, opts, proxy):
+    def _run(self, ident, control):
+        folder, opts, proxy = control['folder'], dict(control['opts']), control['proxy']
         kind = opts['action']
+        with self.lock:
+            if ident not in self.controls:
+                return  # A queued job was already cancelled and released.
+            skip = self.closed or control['stop']
+            if not skip:
+                self._update(ident, status='starting')
         try:
-            self.update(ident, status='starting')
+            if skip:
+                return
             if kind == 'convert':
                 before = (folder / 'source.bin').stat().st_size
                 self._invoke(ident, folder, opts, self.job_seconds)
-                self._save(ident, folder, 'Converted media', before)
+                with self.lock:
+                    if not self.closed:
+                        self._save(ident, folder, 'Converted media', before)
             else:
                 if opts.pop("use_cookies", False) and self.cookies.is_file() and not self.cookies.is_symlink():
                     if self.cookies.stat().st_size > 512 * 1024:
@@ -198,39 +284,62 @@ class JobStore:
                     cookie = folder / 'cookies.txt'
                     atomic_write(cookie, self.cookies.read_bytes())
                     opts['cookie'] = str(cookie)
-                seconds = min(self.job_seconds, 45 if kind == 'info' else self.job_seconds)
-                with EgressBroker(proxy=proxy, max_bytes=opts['limit'], seconds=seconds) as gateway:
-                    opts['broker_fd'] = gateway.child.fileno()
-                    try:
-                        result = self._invoke(ident, folder, opts, seconds, pass_fds=(gateway.child.fileno(),))
-                    except ValueError as exc:
-                        # yt-dlp may wrap a broker failure in a generic extractor error.
-                        if gateway.failure and gateway.failure != diag.UNKNOWN and str(exc) == diag.UNKNOWN:
-                            raise ValueError(gateway.failure) from None
-                        raise
-                if kind == 'info':
-                    if 'info' not in result:
-                        raise ValueError('No media metadata was returned')
-                    self.update(ident, status='complete', percent=100, info=result['info'])
                 else:
-                    self._save(ident, folder, result.get('info', {}).get('title', 'Downloaded media'),
-                               titles=result.get('titles'))
+                    (folder / 'cookies.txt').unlink(missing_ok=True)
+                started = time.monotonic()
+                seconds = control['seconds']
+                if seconds <= 0:
+                    raise ValueError(diag.TIMEOUT)
+                gateway = EgressBroker(proxy=proxy, max_bytes=control['bytes_left'],
+                                  max_calls=control['calls_left'], seconds=seconds)
+                try:
+                    with gateway:
+                        opts['broker_fd'] = gateway.child.fileno()
+                        try:
+                            result = self._invoke(ident, folder, opts, seconds, pass_fds=(gateway.child.fileno(),))
+                        except ValueError as exc:
+                            if gateway.failure and gateway.failure != diag.UNKNOWN and str(exc) == diag.UNKNOWN:
+                                raise ValueError(gateway.failure) from None
+                            raise
+                finally:
+                    control['seconds'] -= time.monotonic() - started
+                    control['bytes_left'] = gateway.bytes_left
+                    control['calls_left'] = gateway.calls_left
+                with self.lock:
+                    if self.closed or control['stop']:
+                        return
+                    if kind == 'info':
+                        if 'info' not in result:
+                            raise ValueError('No media metadata was returned')
+                        self._update(ident, status='complete', percent=100, info=result['info'])
+                    else:
+                        self._save(ident, folder, result.get('info', {}).get('title', 'Downloaded media'),
+                                   titles=control.get('titles', {}))
         except ValueError as exc:
             self.update(ident, status='failed', error=str(exc)[:240])
         except Exception:
             self.update(ident, status='failed', error='The media job could not finish. Check server configuration and input.')
         finally:
-            shutil.rmtree(folder, ignore_errors=True)
             with self.lock:
-                self.working.discard(folder)
-            self.slots.release()
+                if control['stop'] == 'pause' and not self.closed:
+                    # Keep published partial downloads and segment bookkeeping for continuedl.
+                    (folder / 'cookies.txt').unlink(missing_ok=True)
+                    for temp in folder.glob('.aft-ffmpeg-*'):
+                        temp.unlink(missing_ok=True)
+                    self._update(ident, status='paused', error=None, speed=None, eta=None)
+                else:
+                    self._dispose(ident, folder)
+                    if self.closed or control['stop'] == 'cancel':
+                        if self.jobs[ident]['status'] not in TERMINAL:
+                            self._update(ident, status='cancelled', error=None, speed=None, eta=None)
+                self.slots.release()
 
     def _save(self, ident, folder, title, before=None, *, titles=None):
         files = []
         total = 0
         for p in sorted(folder.iterdir()):
             ext = p.suffix.lower().lstrip('.')
-            if p.is_symlink() or not p.is_file() or ext not in EXTENSIONS:
+            if p.name.startswith('.') or p.is_symlink() or not p.is_file() or ext not in EXTENSIONS or (titles is not None and p.name not in titles):
                 continue
             if len(files) >= 20:
                 raise ValueError('Too many output files')
@@ -310,8 +419,13 @@ class JobStore:
                     continue
                 if p.is_dir() and not p.is_symlink() and re.fullmatch(r'[a-f0-9]{32}', p.name) and p.stat().st_mtime < cutoff:
                     shutil.rmtree(p, ignore_errors=True)
+            for ident, control in list(self.controls.items()):
+                job = self.jobs[ident]
+                if job['status'] == 'paused' and job['updated_at'] < cutoff:
+                    self._dispose(ident, control['folder'])
+                    self._update(ident, status='cancelled', error=None)
             ages = sorted(((id_, j['created_at']) for id_, j in self.jobs.items()
-                           if j['status'] in ('complete', 'failed')), key=lambda row: -row[1])
+                           if j['status'] in TERMINAL and id_ not in self.controls), key=lambda row: -row[1])
             for i, (id_, age) in enumerate(ages):
                 if age < cutoff or i >= 140:
                     self.jobs.pop(id_, None)
@@ -319,6 +433,8 @@ class JobStore:
     def close(self):
         with self.lock:
             self.closed = True
-            for proc in self.procs.values():
-                self.kill(proc)
-        self.pool.shutdown(wait=True, cancel_futures=True)
+            for ident, control in list(self.controls.items()):
+                if self.jobs[ident]['status'] == 'paused':
+                    self._dispose(ident, control['folder'])
+                    self._update(ident, status='cancelled', error=None)
+        self.pool.shutdown(wait=True)

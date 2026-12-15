@@ -22,13 +22,14 @@ export function useJob(onComplete = () => {}) {
 
   function accept(next) {
     if (!active.value || !next || next.id !== active.value.id) return
+    if ((next.revision ?? 0) < (active.value.revision ?? 0)) return
     const elapsed = active.value.status !== 'complete' && next.status === 'complete'
     active.value = next
     if (elapsed) onComplete(next)
   }
 
   async function poll() {
-    if (!active.value || ['complete', 'failed'].includes(active.value.status)) return
+    if (!active.value || ['complete', 'failed', 'cancelled'].includes(active.value.status)) return
     try { accept(await serverApi('/jobs/' + active.value.id)) } catch { /* Retry without discarding the active job. */ }
   }
 
@@ -61,7 +62,7 @@ export function useJob(onComplete = () => {}) {
     connect()
     poll()
   }
-  return { active, connected, follow }
+  return { active, connected, follow, accept }
 }
 
 export const fileUrl = file => '/api/media/file/' + encodeURIComponent(file.filename)

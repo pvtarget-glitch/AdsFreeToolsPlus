@@ -41,6 +41,14 @@
   <p v-if="error" class="server-error" role="alert">{{ error }}</p>
   <p v-if="notice" role="status">{{ notice }}</p>
   <JobProgress :job="active" />
+  <div v-if="active?.kind === 'download' && !terminal.includes(active.status)" class="server-actions download-controls">
+    <button v-if="active.status === 'paused'" type="button" class="btn"
+      :disabled="busy" @click="control('resume')">Resume</button>
+    <button v-else-if="['queued', 'starting', 'downloading', 'processing'].includes(active.status)"
+      type="button" class="btn btn-outline" :disabled="busy" @click="control('pause')">Pause</button>
+    <button v-if="active.status !== 'cancelling'" type="button" class="btn btn-outline"
+      :disabled="busy" @click="control('cancel')">Cancel</button>
+  </div>
   <section class="server-panel">
     <h2>Download history</h2>
     <p v-if="!history.length" class="server-muted">No files saved yet.</p>
@@ -79,13 +87,14 @@ import { serverApi, useJob, bytes, fileUrl } from '@/composables/useServer'
 const settings = ref({}), history = ref([]), info = ref(null), image = ref(''), metadataJob = ref('')
 const url = ref(''), proxy = ref(''), preset = ref('video'), format = ref(''), cookieFile = ref(null)
 const busy = ref(false), error = ref(''), notice = ref(''), updateGuide = ref('')
-const { active, connected, follow } = useJob(job => {
+const { active, connected, follow, accept } = useJob(job => {
   if (job.kind === 'info') {
     info.value = job.info
     metadataJob.value = job.id
   } else refresh()
 })
-const locked = computed(() => busy.value || (active.value && !['complete','failed'].includes(active.value.status)))
+const terminal = ['complete', 'failed', 'cancelled']
+const locked = computed(() => busy.value || (active.value && !terminal.includes(active.value.status)))
 watch([url, proxy], () => { info.value = null; image.value = ''; format.value = ''; if (preset.value === 'format') preset.value = 'video' })
 async function run(fn) {
   busy.value = true
@@ -106,6 +115,9 @@ const inspect = () => run(async () => {
 const download = () => run(async () => {
   follow(await serverApi('/media/download', { method: 'POST', json: { url: url.value, proxy: proxy.value || null,
     preset: preset.value, format_id: preset.value === 'format' ? format.value : null } }))
+})
+const control = action => run(async () => {
+  accept(await serverApi('/jobs/' + encodeURIComponent(active.value.id) + '/' + action, { method: 'POST' }))
 })
 const remove = file => { if (window.confirm('Delete this file from the server?')) run(async () => {
   await serverApi('/media/file/' + encodeURIComponent(file.filename), { method: 'DELETE' })
