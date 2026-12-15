@@ -469,3 +469,143 @@ def test_media_limits(monkeypatch):
             gateway.spend(count=1)
         with pytest.raises(ValueError, match='budget exhausted'):
             gateway.spend(count=gateway.calls_left + 1)
+
+
+def wait_for_state(client, job, want, check=lambda _: True):
+    until = time.monotonic() + 30
+    while time.monotonic() < until:
+        result = client.get('/api/jobs/' + job['id']).json()
+        if result['status'] == want and check(result):
+            return result
+        if result['status'] in {'failed', 'complete', 'cancelled'} and result['status'] != want:
+            pytest.fail(str(result))
+        time.sleep(.025)
+    pytest.fail(f'No {want} state: {result!r}')
+
+
+@pytest.mark.parametrize('stop', ['resume', 'cancel', 'restart'])
+def test_media_control_range_and_slot(tmp_path, monkeypatch, stop):
+    data = b'RIFF' + b'A' * (4 * 1024**2)
+    ranges = []
+    remaining = data
+
+    class SlowHttp(FakeHttp):
+        def read1(self, size):
+            time.sleep(.02)
+            return super().read1(size)
+
+    def staged_http(url, *, method, headers, **options):
+        nonlocal remaining
+        start = 0
+        if value := next((v for k, v in headers.items() if k.lower() == 'range'), None):
+            start = int(value.split('=')[1].split('-')[0])
+            ranges.append(start)
+        if url.endswith('probe.wav'):
+            return fake_response(url, wav(), typ='audio/wav')
+        if stop == 'restart' and start:
+            # An origin ignoring Range should trigger yt-dlp's normal restart.
+            start = 0
+        remaining = data[start:]
+        response_headers = {'Content-Range': f'bytes {start}-{len(data)-1}/{len(data)}'} if start else {}
+        fake = fake_response(url, b'')
+        fake.response = SlowHttp(remaining, 206 if start else 200, 'audio/wav', response_headers.items())
+        return fake
+
+    monkeypatch.setattr(broker, 'open_url', staged_http)
+    cfg = settings(tmp_path)
+    cfg.slots = 1
+    app = create_app(cfg)
+    with TestClient(app, base_url=HOST) as client:
+        j = request(client, '/api/media/download', {'url':MEDIA, 'preset':'format', 'format_id':'wav'}).json()
+        started = wait_for_state(client, j, 'downloading', lambda j: (j.get('bytes') or 0) > 65536)
+        route = f"/api/jobs/{j['id']}"
+        assert request(client, route + '/pause').status_code == 202
+        paused = wait_for_state(client, j, 'paused')
+        assert paused['percent'] == started['percent'] or paused['percent'] >= started['percent']
+        folder = app.state.jobs.work / j['id']
+        part, = folder.glob('*.part')
+        size = part.stat().st_size
+        assert 0 < size < len(data)
+        os.utime(folder, (0, 0))
+        app.state.jobs.purge()
+        assert part.exists()
+        with client.websocket_connect('ws://localhost:8080/ws/downloads', headers={'Origin':HOST}) as ws:
+            assert any(row['id'] == j['id'] and row['status'] == 'paused' for row in ws.receive_json()['jobs'])
+        probe = request(client, '/api/media/info', {'url':'https://media.example.org/probe.wav'})
+        assert probe.status_code == 202
+        await_job(client, probe.json())
+        if stop == 'cancel':
+            assert request(client, route + '/cancel').status_code == 202
+            assert wait_for_state(client, j, 'cancelled').get('error') is None
+            assert not folder.exists()
+        else:
+            assert request(client, route + '/resume').status_code == 202
+            final = await_job(client, j)
+            assert size in ranges
+            assert client.get('/api/media/file/' + final['files'][0]['filename']).content == data
+            assert not folder.exists()
+
+
+def test_job_control_access(tmp_path):
+    with TestClient(create_app(settings(tmp_path, password='secret')), base_url=HOST) as client:
+        route = '/api/jobs/123/cancel'
+        assert request(client, route).status_code == 401
+        assert request(client, route, headers={'Origin':'https://evil.example'}).status_code == 403
+
+
+def test_cancel_before_worker_starts(tmp_path):
+    import threading
+    from backend.app.jobs import JobStore
+    jobs = JobStore(tmp_path, slots=1)
+    unblock = threading.Event()
+    blocker = jobs.pool.submit(unblock.wait, 10)
+    try:
+        job = jobs.submit('download', {'url':MEDIA})
+        folder = jobs.work / job['id']
+        assert folder.is_dir()
+        cancelled = jobs.change(job['id'], 'cancel')
+        assert cancelled['status'] == 'cancelled'
+        assert not folder.exists()
+        next_job = jobs.submit('download', {'url':MEDIA})
+        assert jobs.change(next_job['id'], 'cancel')['status'] == 'cancelled'
+    finally:
+        unblock.set()
+        blocker.result()
+        jobs.close()
+    assert jobs.snapshot(job['id'])['status'] == 'cancelled'
+
+
+def test_cancel_kills_process_group(tmp_path, monkeypatch):
+    from backend.app.jobs import JobStore
+    real = subprocess.Popen
+    program = """
+import json, os, signal, sys, time
+sys.stdin.readline()
+signal.signal(signal.SIGTERM, signal.SIG_IGN)
+child = os.fork()
+if not child:
+    while True:
+        time.sleep(1)
+open('child-pid', 'w').write(str(child))
+print(json.dumps({'kind':'progress','status':'downloading','bytes':1}),flush=True)
+while True:
+    time.sleep(1)
+"""
+    def mock_worker(args, **kw):
+        return real([sys.executable, '-c', program], **kw)
+    monkeypatch.setattr(subprocess, 'Popen', mock_worker)
+    with TestClient(create_app(settings(tmp_path)), base_url=HOST) as client:
+        j = request(client, '/api/media/download', {'url':MEDIA, 'preset':'mp3'}).json()
+        wait_for_state(client, j, 'downloading')
+        folder = tmp_path / 'data/downloads/.work' / j['id']
+        child = int((folder / 'child-pid').read_text())
+        response = request(client, '/api/jobs/' + j['id'] + '/cancel')
+        assert response.status_code == 202
+        assert response.json()['status'] == 'cancelling'
+        wait_for_state(client, j, 'cancelled')
+        proc_status = __import__('pathlib').Path(f'/proc/{child}/stat')
+        try:
+            assert proc_status.read_text().split(') ',1)[1][0] == 'Z'
+        except FileNotFoundError:
+            pass
+        assert not folder.exists()

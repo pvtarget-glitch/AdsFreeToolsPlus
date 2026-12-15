@@ -393,6 +393,18 @@ def create_app(settings=None):
             raise HTTPException(404, 'Job not found')
         return result
 
+    @app.post('/api/jobs/{job_id}/{action}', status_code=202)
+    async def control_job(request: Request, job_id: str, action: Literal['pause', 'resume', 'cancel']):
+        check_rate(request, 'job-control', 30)
+        try:
+            return await asyncio.to_thread(jobs().change, job_id, action)
+        except KeyError:
+            raise HTTPException(404, 'Job not found') from None
+        except Busy:
+            raise
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from None
+
     @app.websocket('/ws/downloads')
     async def ws(socket: WebSocket):
         host = socket.headers.get('host', '')
