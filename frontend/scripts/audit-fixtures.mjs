@@ -98,7 +98,7 @@ for (const [id,why] of Object.entries({
 })) exclusions['/tools/'+id]=why
 const png = {name:'fixture.png',mimeType:'image/png', buffer:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC','base64')}
 const data = {name:'sample.txt',mimeType:'text/plain',buffer:Buffer.from('abc')}
-tool('file-format-info',async p=>{await p.locator('#file-input').setInputFiles(data);await checkText(p,'sample.txt');await checkText(p,'Text File Details');await btn(p,/Choose Another File/).click();await p.locator('#file-input').setInputFiles(png);await checkText(p,'1 × 1px')})
+tool('file-format-info',async p=>{await p.locator('#file-input').setInputFiles(data);await checkText(p,'sample.txt');await checkText(p,'Text File Details');await btn(p,/Choose Another File/).click();await p.locator('#file-input').setInputFiles(png);await checkText(p,'PNG image file');await checkText(p,'1 × 1px')})
 tool('file-checksum',async p=>{await p.locator('#file-input').setInputFiles(data);await btn(p,/Calculate Hashes/).click();await checkText(p,'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad')})
 tool('image-to-base64',async p=>{await p.locator('#file-input').setInputFiles(png);await result(p,'main textarea','iVBORw0KGgo')})
 tool('image-compressor',async p=>{await p.locator('#file-input').setInputFiles(png);await btn(p,/Download Image/).waitFor()})

@@ -19,7 +19,7 @@ The server audit repeats all four server tools at each viewport/theme. The FFmpe
 
 - The thread splitter now breaks oversized tokens on grapheme boundaries, without emitting empty posts or splitting emoji. Its preview follows the current theme.
 - Base64 encoding rejected non-Latin text and emoji; encode/decode now operates on UTF-8 bytes.
-- File Format Info accessed async metadata before it existed; image and text preview sections now wait for their own results.
+- File Format Info accessed async metadata before it existed and compared spaced hex to compact signatures. Image and text preview sections now wait for their own results; PNG detection and dimensions are asserted separately from the reported MIME type.
 - The grid/triangle preview and rendered favicon could widen a mobile layout; previews and long code output now remain within the available width.
 - Slug Generator and Random Image used text-field-sized checkboxes; they now use compact native controls.
 - File Checksum and Images to PDF secondary buttons, Diff Checker results and Regex Tester highlights had poor light-theme contrast; the corrected colors use the theme palette.

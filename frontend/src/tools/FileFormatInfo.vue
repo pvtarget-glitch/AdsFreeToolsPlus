@@ -369,10 +369,10 @@ function detectFileType(buffer, filename) {
 		},
 	}
 
-	const hex = bufferToHex(buffer)
+	const hex = bufferToHex(buffer).replaceAll(' ', '')
 
 	for (const [sig, info] of Object.entries(signatures)) {
-		if (hex.startsWith(sig.replace(/\s/g, ' '))) {
+		if (hex.startsWith(sig.replace(/\s/g, ''))) {
 			return info
 		}
 	}
