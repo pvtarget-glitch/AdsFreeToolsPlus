@@ -46,6 +46,11 @@ try {
 
   await route('media-downloader', 'Universal Media Downloader')
   await page.getByText('Download history', {exact:true}).waitFor()
+  const historyLink = page.locator('a[download]').filter({hasText: 'Download'}).first()
+  assert.equal(await historyLink.getAttribute('download'), 'Converted media.mp3')
+  const [saved] = await Promise.all([page.waitForEvent('download'), historyLink.click()])
+  assert.equal(saved.suggestedFilename(), 'Converted media.mp3')
+  assert.equal(await saved.failure(), null)
   await page.getByText('Operator options').click()
   await page.getByRole('button',{name:'Update yt-dlp'}).click()
   await page.getByText(/never installs code from a web request/).waitFor()

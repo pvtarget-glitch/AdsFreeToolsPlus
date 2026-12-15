@@ -244,7 +244,17 @@ def media(params):
     if params['action'] == 'info':
         options['extract_flat'] = 'in_playlist'
         options['quiet'] = True
+    # Match each playlist entry to its final path *after* remux/audio extraction.
+    from yt_dlp.postprocessor.common import PostProcessor
+
+    class RecordTitlePP(PostProcessor):
+        def run(self, info):
+            if info.get('filepath') and info.get('title'):
+                write_event('title', output=Path(info['filepath']).name, title=str(info['title'])[:240])
+            return [], info
+
     with BrokerYoutubeDL(options) as ydl:
+        ydl.add_post_processor(RecordTitlePP(ydl), when='after_move')
         item = ydl.extract_info(params['url'], download=params['action'] == 'download')
     write_event('media', info=summarize(item))
 

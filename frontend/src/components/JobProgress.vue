@@ -9,10 +9,10 @@
     <p v-if="job.error" class="server-error" role="alert">{{ job.error }}</p>
     <ul v-if="job.files?.length" class="server-list">
       <li v-for="file in job.files" :key="file.filename">
-        <div><strong>{{ file.title }}</strong><br />
+        <div><strong>{{ file.download_name || file.title }}</strong><br />
           <span class="server-muted">{{ file.before_bytes != null ? bytes(file.before_bytes) + ' → ' : '' }}{{ bytes(file.bytes) }}</span>
         </div>
-        <a class="btn btn-outline" :href="fileUrl(file)" download>Download file</a>
+        <a class="btn btn-outline" :href="fileUrl(file)" :download="file.download_name || ''">Download file</a>
       </li>
     </ul>
   </section>

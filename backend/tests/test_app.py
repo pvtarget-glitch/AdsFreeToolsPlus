@@ -319,3 +319,40 @@ def test_expired_orphan_workspace_is_removed_while_upload_is_active(tmp_path):
         jobs.purge()
         assert active.is_dir() and not orphan.exists()
         jobs.discard(active)
+
+
+def test_download_names_survive_restart(tmp_path):
+    from urllib.parse import quote
+    cfg = settings(tmp_path)
+    app = create_app(cfg)
+    title = 'Мой   ролик / \\ : * ? " < > | Test\r\n123'
+    with TestClient(app, base_url=HOST):
+        jobs = app.state.jobs
+        folder = jobs.stage()
+        (folder / 'track.mp3').write_bytes(b'audio')
+        (folder / 'clip.mp4').write_bytes(b'video')
+        jobs.jobs['sample'] = {}
+        jobs._save('sample', folder, 'Playlist', titles={'clip.mp4': title, 'track.mp3': 'Трек'})
+        original = jobs.jobs['sample']['files']
+    with TestClient(create_app(cfg), base_url=HOST) as client:
+        history = client.get('/api/media/history').json()
+        assert len(history) == 2
+        for item in history:
+            assert item in original
+            video = item['filename'].endswith('.mp4')
+            assert item['title'] == (title if video else 'Трек')
+            expected = 'Мой ролик Test 123.mp4' if video else 'Трек.mp3'
+            fallback = 'Test 123.mp4' if video else 'Media.mp3'
+            assert item['download_name'] == expected
+            response = client.get('/api/media/file/' + item['filename'])
+            assert response.content == (b'video' if video else b'audio')
+            assert response.headers['content-disposition'] == (
+                f"""attachment; filename="{fallback}"; filename*=UTF-8''{quote(expected)}""")
+
+
+@pytest.mark.parametrize('title', ['😀' * 300, 'А' * 240, 'NUL', ' . ', 'Clip.mp3'])
+def test_download_name_limits(title):
+    from backend.app.names import download_name
+    name = download_name({'filename': 'a' * 32 + '.mp3', 'title': title})
+    assert len(name) <= 120 and len(name.encode()) <= 255
+    assert name.endswith('.mp3') and name not in ('NUL.mp3', '.mp3', 'Clip.mp3.mp3')
