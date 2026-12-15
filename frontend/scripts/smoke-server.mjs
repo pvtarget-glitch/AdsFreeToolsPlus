@@ -28,7 +28,34 @@ try {
       await page.getByRole('button', {name:'Sign in'}).click()
     }
   }
-  await route('server-media-converter', 'Native FFmpeg Converter')
+  for (const dark of [false, true]) {
+    await page.evaluate(value => localStorage.setItem('darkMode', String(value)), dark)
+    await page.reload()
+    for (const [path, title] of [
+      ['media-downloader', 'Universal Media Downloader'],
+      ['network-inspector', 'Network, DNS & TLS Inspector'],
+      ['web-reader', 'Web Page to Markdown'],
+      ['server-media-converter', 'Native FFmpeg Converter'],
+    ]) {
+      await route(path, title)
+      await page.locator('.server-panel').first().waitFor()
+      const choices = page.locator('.server-panel input:is([type=checkbox], [type=radio])')
+      assert.equal(await choices.count(), path === 'server-media-converter' ? 1 : 0)
+      if (path !== 'server-media-converter') continue
+      const box = page.getByRole('checkbox', {name:'Extract audio only'})
+      const label = page.getByText('Extract audio only', {exact:true})
+      const a = await box.boundingBox(), b = await label.boundingBox()
+      assert.equal(a.width, 18)
+      assert.equal(a.height, 18)
+      assert.equal(b.x - a.x - a.width, 10)
+      assert(Math.abs(a.y + a.height / 2 - b.y - b.height / 2) <= 1)
+      await label.click()
+      assert(await box.isChecked())
+      assert.equal(await page.getByLabel('Output format').inputValue(), 'mp3')
+      await box.press('Space')
+      assert(!(await box.isChecked()))
+    }
+  }
   await page.getByLabel('Output format').selectOption('mp3')
   await page.getByLabel('Local video or audio').setInputFiles({
     name: 'tone.wav', mimeType:'audio/wav', buffer: audioFixture(),
