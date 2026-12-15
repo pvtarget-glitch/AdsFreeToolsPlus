@@ -130,7 +130,7 @@ const output = ref('')
 const shift = ref(13)
 const copied = ref(false)
 
-const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('')
+const alphabet = Array.from('ABCDEFGHIJKLMNOPQRSTUVWXYZ')
 
 const shiftPresets = [
 	{ label: 'ROT1', value: 1 },
@@ -159,8 +159,7 @@ function process() {
 }
 
 function caesarShift(text, amount) {
-	return text
-		.split('')
+	return Array.from(text)
 		.map(char => {
 			// Check if uppercase letter
 			if (char >= 'A' && char <= 'Z') {

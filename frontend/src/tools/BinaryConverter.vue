@@ -3,7 +3,7 @@
 		<header class="tool-header">
 			<router-link to="/" class="back-link"><span>←</span> Back</router-link>
 			<h1>0101 Text to Binary</h1>
-			<p>Translate text into binary code and back</p>
+			<p>Translate UTF-8 text into binary bytes and back</p>
 		</header>
 
 		<div class="tool-content">
@@ -46,10 +46,9 @@ const text = ref('')
 const binary = ref('')
 
 function toBinary() {
-	binary.value = text.value
-		.split('')
+	binary.value = Array.from(new TextEncoder().encode(text.value))
 		.map(char => {
-			return char.charCodeAt(0).toString(2).padStart(8, '0')
+			return char.toString(2).padStart(8, '0')
 		})
 		.join(' ')
 }
@@ -58,11 +57,12 @@ function toText() {
 	const bin = binary.value.replace(/\s+/g, '')
 	if (!/^[01]+$/.test(bin)) return
 
-	let output = ''
+	if (bin.length % 8) return
+	const bytes = []
 	for (let i = 0; i < bin.length; i += 8) {
-		output += String.fromCharCode(parseInt(bin.substr(i, 8), 2))
+		bytes.push(parseInt(bin.slice(i, i + 8), 2))
 	}
-	text.value = output
+	text.value = new TextDecoder('utf-8', { ignoreBOM: true }).decode(new Uint8Array(bytes))
 }
 
 function copy(val) {

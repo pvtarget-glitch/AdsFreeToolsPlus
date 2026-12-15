@@ -9,7 +9,7 @@
 		"build": "vite build",
 		"preview": "vite preview",
 		"postbuild": "node scripts/generate-sitemap.js",
-		"test": "node --test scripts/conversion.test.mjs",
+		"test": "node --test scripts/conversion.test.mjs scripts/unicode.test.mjs",
 		"test:smoke": "node scripts/smoke-tools.mjs"
 	},
 	"dependencies": {

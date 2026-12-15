@@ -13,6 +13,7 @@
 					placeholder="Type your bio here..."
 					maxlength="150"
 				></textarea>
+				<small class="style-note">Styles apply to Latin letters and, where available, digits. Cyrillic stays unchanged.</small>
 				<div class="char-count">{{ text.length }}/150</div>
 			</div>
 
@@ -41,70 +42,11 @@
 
 <script setup>
 import DonateButton from '@/components/DonateButton.vue'
+import { fonts } from '@/utils/unicode.js'
 import { ref } from 'vue'
 
 const text = ref('Hello World ✨')
 const copied = ref(null)
-
-const mapChars = (str, chars) => {
-	const normal =
-		'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789'
-	return str
-		.split('')
-		.map(c => {
-			const i = normal.indexOf(c)
-			return i !== -1 ? chars[i] || c : c
-		})
-		.join('')
-}
-
-const fonts = {
-	Bold: t =>
-		mapChars(
-			t,
-			'𝐀𝐁𝐂𝐃𝐄𝐅𝐆𝐇𝐈𝐉𝐊𝐋𝐌𝐍𝐎𝐏𝐐𝐑𝐒𝐓𝐔𝐕𝐖𝐗𝐘𝐙𝐚𝐛𝐜𝐝𝐞𝐟𝐠𝐡𝐢𝐣𝐤𝐥𝐦𝐧𝐨𝐩𝐪𝐫𝐬𝐭𝐮𝐯𝐰𝐱𝐲𝐳𝟎𝟏𝟐𝟑𝟒𝟓𝟔𝟕𝟖𝟗',
-		),
-	Italic: t =>
-		mapChars(
-			t,
-			'𝘈𝐵𝘊𝘋𝘌𝘍𝘎𝘏𝘐𝘑𝘒𝘓𝘔𝘕𝘖𝘗𝘘𝘙𝘚𝘛𝘜𝘝𝘞𝘟𝘠𝘡𝘢𝘣𝘤𝘥𝘦𝘧𝘨𝘩𝘪𝘫𝘬𝘭𝘮𝘯𝘰𝘱𝘲𝘳𝘴𝘵𝘶𝘷𝘸𝘹𝘺𝘻0123456789',
-		),
-	Script: t =>
-		mapChars(
-			t,
-			'𝓐𝓑𝓒𝐃𝓔𝓕𝓖𝓗𝓘𝓙𝓚𝓛𝓜𝓝𝓞𝓟𝓠𝓡𝓢𝓣𝓤𝓥𝓦𝓧𝓨𝓩𝓪𝓫𝓬𝓭𝓮𝓯𝓰𝓱𝓲𝓳𝓴𝓵𝓶𝓷𝓸𝓹𝓺𝓻𝓼𝓽𝓾𝓿𝔀𝔁𝔂𝔃0123456789',
-		),
-	'Double Struck': t =>
-		mapChars(
-			t,
-			'𝔸𝔹ℂ𝔻𝔼𝔽𝔾ℍ𝕀𝕁𝕂𝕃𝕄ℕ𝕆ℙℚℝ𝕊𝕋𝕌𝕍𝕎𝕏𝕐ℤ𝕒𝕓𝕔𝕕𝕖𝕗𝕘𝕙𝕚𝕛𝕜𝕝𝕞𝕟𝕠𝕡𝕢𝕣𝕤𝕥𝕦𝕧𝕨𝕩𝕪𝕫𝟘𝟙𝟐𝟑𝟒𝟓𝟔𝟕𝟖𝟗',
-		),
-	Monospace: t =>
-		mapChars(
-			t,
-			'𝙰𝙱𝙲𝙳𝙴𝙵𝙶𝙷𝙸𝙹𝙺𝙻𝙼𝙽𝙾𝙿𝚀𝚁𝚂𝚃𝚄𝚅𝚆𝚇𝚈𝚉𝚊𝚋𝚌𝚍𝚎𝚏𝚐𝚑𝚒𝚓𝚔𝚕𝚖𝚗𝚘𝚙𝚚𝚛𝚜𝚝𝚞𝚟𝚠𝚡𝚢𝚣𝟶𝟷𝟸𝟹𝟺𝟻𝟼𝟽𝟾𝟿',
-		),
-	Bubbles: t =>
-		mapChars(
-			t,
-			'ⒶⒷⒸⒹⒺⒻⒼⒽⒾⒿⓀⓁⓂⓃⓄⓅⓆⓇⓈⓉⓊⓋⓌⓍⓎⓏⓐⓑⓒⓓⓔⓕⓖⓗⓘⓙⓚⓛⓜⓝⓞⓟⓠⓡⓢⓣⓤⓥⓦⓧⓨⓩ⓪①②③④⑤⑥⑦⑧⑨',
-		),
-	Square: t =>
-		mapChars(
-			t,
-			'🅰🅱🅲🅳🅴🅵🅶🅷🅸🅹🅺🅻𝓿🅽🅾🅿𝐐🆁🆂𝆹𝅥𝅮🆄𝆹𝅥𝅮🆆🆇🆈🆉🅰🅱🅲🅳🅴🅵🅶🅷🅸🅹🅺🅻𝓿🅽🅾🅿𝐐🆁🆂𝆹𝅥𝅮🆄𝆹𝅥𝅮🆆🆇🆈🆉0123456789',
-		),
-	Gothic: t =>
-		mapChars(
-			t,
-			'𝔄𝔅ℭ𝔇𝔈𝔉𝔊ℌℑ𝔍𝔎𝔏𝔐𝔑𝔒𝔓𝔔ℜ𝔖𝔗𝔘𝔙𝔚𝔛𝔜ℨ𝔞𝔟𝔠𝔡𝔢𝔣𝔤𝔥𝔦𝔧𝔨𝔩𝔪𝔫𝔬𝔭𝔮𝔯𝔰𝔱𝔲𝔳𝔴𝔵𝔶𝔷0123456789',
-		),
-	Flip: t =>
-		mapChars(
-			t,
-			'∀𐐒ƆDƎℲפHIſʞ˥WNOԀÒᴚS⊥∩ΛMX⅄Zɐqɔpǝɟƃɥᴉɾʞlɯuodbɹsʇnʌʍxʎz0123456789',
-		),
-}
 
 function copy(text) {
 	navigator.clipboard.writeText(text)
@@ -150,6 +92,7 @@ function copy(text) {
 			border-color: var(--accent);
 		}
 	}
+	.style-note { color: var(--text-secondary); }
 	.char-count {
 		text-align: right;
 		font-size: 0.8rem;

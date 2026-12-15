@@ -54,6 +54,7 @@
 </template>
 
 <script setup>
+import { graphemes } from '@/utils/unicode.js'
 import DonateButton from '@/components/DonateButton.vue'
 import { computed, ref } from 'vue'
 
@@ -181,15 +182,13 @@ function toConstantCase(str) {
 }
 
 function toAlternatingCase(str) {
-	return str
-		.split('')
+	return graphemes(str)
 		.map((char, i) => (i % 2 === 0 ? char.toLowerCase() : char.toUpperCase()))
 		.join('')
 }
 
 function toInverseCase(str) {
-	return str
-		.split('')
+	return graphemes(str)
 		.map(char =>
 			char === char.toUpperCase() ? char.toLowerCase() : char.toUpperCase(),
 		)

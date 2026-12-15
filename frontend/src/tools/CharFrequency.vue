@@ -189,6 +189,7 @@
 </template>
 
 <script setup>
+import { graphemes } from '@/utils/unicode.js'
 import DonateButton from '@/components/DonateButton.vue'
 import { computed, ref } from 'vue'
 
@@ -203,9 +204,10 @@ const options = ref({
 
 const charStats = computed(() => {
 	const text = input.value
+	const chars = graphemes(text)
 	return {
-		total: text.length,
-		unique: new Set(text).size,
+		total: chars.length,
+		unique: new Set(chars).size,
 		letters: (text.match(/[a-zA-Z]/g) || []).length,
 		digits: (text.match(/\d/g) || []).length,
 	}
@@ -218,7 +220,7 @@ const wordStats = computed(() => {
 		.filter(w => w)
 	const avgLength =
 		words.length > 0
-			? (words.reduce((sum, w) => sum + w.length, 0) / words.length).toFixed(1)
+			? (words.reduce((sum, w) => sum + graphemes(w).length, 0) / words.length).toFixed(1)
 			: 0
 
 	return {
@@ -244,11 +246,12 @@ const charFrequency = computed(() => {
 	}
 
 	const freq = {}
-	for (const char of text) {
+	const chars = graphemes(text)
+	for (const char of chars) {
 		freq[char] = (freq[char] || 0) + 1
 	}
 
-	const total = text.length
+	const total = chars.length
 
 	return Object.entries(freq)
 		.map(([char, count]) => ({

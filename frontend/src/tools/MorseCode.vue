@@ -251,9 +251,7 @@ function translate() {
 }
 
 function textToMorse(text) {
-	return text
-		.toUpperCase()
-		.split('')
+	return Array.from(text.toUpperCase())
 		.map(char => {
 			if (char === ' ') return '/'
 			return morseCode[char] || ''

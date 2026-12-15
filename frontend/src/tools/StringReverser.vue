@@ -37,23 +37,24 @@
 </template>
 
 <script setup>
+import { graphemes } from '@/utils/unicode.js'
 import DonateButton from '@/components/DonateButton.vue'
 import { computed, ref } from 'vue'
 
 const input = ref('')
 
-const reversed = computed(() => input.value.split('').reverse().join(''))
+const reversed = computed(() => graphemes(input.value).reverse().join(''))
 const reverseWords = computed(() => input.value.split(' ').reverse().join(' '))
 
 const flipped = computed(() => {
 	const chars = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'
-	const flips =
-		'ɐqɔpǝɟƃɥᴉɾʞlɯuodbɹsʇnʌʍxʎz∀𐐒ƆDƎℲפHIſʞ˥WNOԀÒᴚS⊥∩ΛMX⅄Z0ƖᄅƐㄣϛ9ㄥ86'
-	return input.value
-		.split('')
+	const flips = Array.from(
+		'ɐqɔpǝɟƃɥᴉɾʞlɯuodbɹsʇnʌʍxʎz∀𐐒ƆDƎℲפHIſʞ˥WNOԀÒᴚS⊥∩ΛMX⅄Z0ƖᄅƐㄣϛ9ㄥ86',
+	)
+	return graphemes(input.value)
 		.reverse()
 		.map(c => {
-			const i = chars.indexOf(c)
+			const i = c.length === 1 ? chars.indexOf(c) : -1
 			return i !== -1 ? flips[i] : c
 		})
 		.join('')
